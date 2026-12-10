@@ -61,10 +61,13 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
   const engineRef = useRef(null)
   const fogRef = useRef(null)
   const channelRef = useRef(null)
-  const cameraRef = useRef({ x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2, zoom: 0.8 })
+  const cameraRef = useRef({ x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2, zoom: 0.9 })
+  const camVelRef = useRef({ x: 0, y: 0 })
+  const panDragRef = useRef({ active: false, lastX: 0, lastY: 0 })
   const keysRef = useRef(new Set())
   const mouseRef = useRef({ x: 0, y: 0, inside: false })
   const selectedIdsRef = useRef(new Set())
+  const previewIdsRef = useRef(new Set())
   const selectedCampRef = useRef(null)
   const selectedBuildingRef = useRef(null)
   const prodCampRef = useRef(null)
@@ -73,6 +76,8 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
   const modeRef = useRef(null)
   const ghostRef = useRef(null)
   const groupsRef = useRef({ 1: [], 2: [], 3: [] })
+  const lastClickRef = useRef({ time: 0, unitId: null })
+  const idleCursorRef = useRef(0)
 
   const localId = matchConfig.localFactionId
   const isAuthority = matchConfig.mode === 'singleplayer' || matchConfig.hostClientId === clientId
@@ -166,7 +171,8 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     selectedCampRef.current = null
     selectedBuildingRef.current = null
     if (startCamp) {
-      cameraRef.current = { x: startCamp.x + 120, y: startCamp.y + 90, zoom: 0.85 }
+      // Center camera directly on the player's starting Great Nest inside the playable viewport
+      cameraRef.current = { x: startCamp.x, y: startCamp.y, zoom: 0.9 }
     }
     setHud(engine.getHudState())
 
@@ -226,25 +232,34 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
           canvas.height = targetH
         }
 
-        // Camera panning: arrow keys + screen-edge scrolling
+        // Smooth velocity-damped camera panning: WASD + Arrow keys + screen-edge scrolling
         const cam = cameraRef.current
-        const panSpeed = 900 / cam.zoom
-        let px = 0
-        let py = 0
+        const vel = camVelRef.current
+        const maxSpeed = 980 / cam.zoom
+        let dirX = 0
+        let dirY = 0
         const keys = keysRef.current
-        if (keys.has('arrowleft')) px -= 1
-        if (keys.has('arrowright')) px += 1
-        if (keys.has('arrowup')) py -= 1
-        if (keys.has('arrowdown')) py += 1
+        if (keys.has('arrowleft') || keys.has('a')) dirX -= 1
+        if (keys.has('arrowright') || keys.has('d')) dirX += 1
+        if (keys.has('arrowup') || keys.has('w')) dirY -= 1
+        if (keys.has('arrowdown') || keys.has('s')) dirY += 1
         const m = mouseRef.current
-        if (m.inside && !dragBoxRef.current.active) {
-          if (m.x < 14) px -= 1
-          if (m.x > window.innerWidth - 14) px += 1
-          if (m.y < 14) py -= 1
-          if (m.y > window.innerHeight - 14) py += 1
+        if (m.inside && !dragBoxRef.current.active && !panDragRef.current.active) {
+          if (m.x < 14) dirX -= 1
+          if (m.x > window.innerWidth - 14) dirX += 1
+          if (m.y < 14) dirY -= 1
+          if (m.y > window.innerHeight - 14) dirY += 1
         }
-        cam.x += px * panSpeed * dt
-        cam.y += py * panSpeed * dt
+        const len = Math.hypot(dirX, dirY)
+        const targetVx = len > 0 ? (dirX / len) * maxSpeed : 0
+        const targetVy = len > 0 ? (dirY / len) * maxSpeed : 0
+        const blend = 1 - Math.exp(-14 * dt)
+        vel.x += (targetVx - vel.x) * blend
+        vel.y += (targetVy - vel.y) * blend
+        if (Math.abs(vel.x) < 2) vel.x = 0
+        if (Math.abs(vel.y) < 2) vel.y = 0
+        cam.x += vel.x * dt
+        cam.y += vel.y * dt
         clampCamera(cam, cssW, cssH)
 
         if (frameCount % 2 === 0) fog.update(engine, localId)
@@ -261,6 +276,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
           fog,
           engine,
           selectedUnitIds: selectedIdsRef.current,
+          previewUnitIds: previewIdsRef.current,
           selectedCampId: selectedCampRef.current,
           selectedBuildingId: selectedBuildingRef.current,
           dragBox: dragBoxRef.current,
@@ -369,6 +385,38 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     [localId, setModeBoth],
   )
 
+  const handleCenterOnNest = useCallback(() => {
+    const camp = getProdCamp()
+    if (!camp) return
+    cameraRef.current.x = camp.x
+    cameraRef.current.y = camp.y
+    camVelRef.current = { x: 0, y: 0 }
+    setSelection([], camp.id)
+    soundEngine.playSelect()
+  }, [getProdCamp, setSelection])
+
+  const handleSelectIdleForager = useCallback(() => {
+    const engine = engineRef.current
+    if (!engine) return
+    const idle = engine.units.filter(
+      (u) =>
+        u.factionId === localId &&
+        u.type === 'forager' &&
+        !u.hasOrder &&
+        u.orderType !== 'gather' &&
+        u.orderType !== 'return' &&
+        u.orderType !== 'build',
+    )
+    if (idle.length === 0) return
+    const pick = idle[idleCursorRef.current % idle.length]
+    idleCursorRef.current += 1
+    setSelection([pick.id])
+    cameraRef.current.x = pick.x
+    cameraRef.current.y = pick.y
+    camVelRef.current = { x: 0, y: 0 }
+    soundEngine.playSelect()
+  }, [localId, setSelection])
+
   const handleToggleMute = useCallback(() => {
     const next = !soundEngine.isMuted()
     soundEngine.setMuted(next)
@@ -383,8 +431,8 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
       const key = e.key.toLowerCase()
 
-      if (key.startsWith('arrow')) {
-        e.preventDefault()
+      if (key.startsWith('arrow') || ['w', 'a', 's', 'd'].includes(key)) {
+        if (key.startsWith('arrow')) e.preventDefault()
         keysRef.current.add(key)
         return
       }
@@ -413,10 +461,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
       if (unitByHotkey.has(key)) handleQueue(unitByHotkey.get(key))
       else if (buildByHotkey.has(key)) startBuild(buildByHotkey.get(key))
-      else if (key === 'a') startMode('attack_move')
-      else if (key === 's') handleStop()
-      else if (key === 'h') handleHold()
-      else if (key === 'r') startMode('rally')
+      else if (key === 'v') startMode('attack_move')
+      else if (key === 'b') handleStop()
+      else if (key === 'n') handleHold()
+      else if (key === 'g') startMode('rally')
+      else if (key === 'h' || key === 'home') handleCenterOnNest()
+      else if (key === '.') handleSelectIdleForager()
       else if (e.code === 'Space') {
         e.preventDefault()
         handleSelectAllArmy()
@@ -424,6 +474,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       else if (key === 'escape') setModeBoth(null)
     }
     const onKeyUp = (e) => keysRef.current.delete(e.key.toLowerCase())
+    const onBlur = () => keysRef.current.clear()
     const onMouseMoveWin = (e) => {
       mouseRef.current = { x: e.clientX, y: e.clientY, inside: true }
     }
@@ -433,15 +484,30 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
     window.addEventListener('mousemove', onMouseMoveWin)
     document.addEventListener('mouseleave', onLeave)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
       window.removeEventListener('mousemove', onMouseMoveWin)
       document.removeEventListener('mouseleave', onLeave)
     }
-  }, [handleQueue, startBuild, startMode, handleStop, handleHold, handleSelectAllArmy, handleToggleMute, setModeBoth, setSelection, localId])
+  }, [
+    handleQueue,
+    startBuild,
+    startMode,
+    handleStop,
+    handleHold,
+    handleCenterOnNest,
+    handleSelectIdleForager,
+    handleSelectAllArmy,
+    handleToggleMute,
+    setModeBoth,
+    setSelection,
+    localId,
+  ])
 
   const getPoint = (e) => {
     const rect = canvasRef.current.getBoundingClientRect()
@@ -554,12 +620,20 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     if (!engine || engine.matchOver) return
     const pt = getPoint(e)
     const world = toWorld(pt)
+    if (e.button === 1 || (e.button === 0 && e.altKey)) {
+      // Middle-mouse drag or Alt+Left-drag to grab and pan map smoothly
+      e.preventDefault()
+      panDragRef.current = { active: true, lastX: pt.x, lastY: pt.y }
+      camVelRef.current = { x: 0, y: 0 }
+      return
+    }
     if (e.button === 0) {
       if (modeRef.current) {
         executeMode(modeRef.current, world)
         return
       }
       dragBoxRef.current = { active: true, startX: pt.x, startY: pt.y, endX: pt.x, endY: pt.y }
+      previewIdsRef.current = new Set()
     } else if (e.button === 2) {
       handleRightClick(world)
     }
@@ -569,9 +643,33 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     const engine = engineRef.current
     if (!engine) return
     const pt = getPoint(e)
+
+    if (panDragRef.current.active) {
+      const dx = pt.x - panDragRef.current.lastX
+      const dy = pt.y - panDragRef.current.lastY
+      panDragRef.current.lastX = pt.x
+      panDragRef.current.lastY = pt.y
+      cameraRef.current.x -= dx / cameraRef.current.zoom
+      cameraRef.current.y -= dy / cameraRef.current.zoom
+      return
+    }
+
     if (dragBoxRef.current.active) {
       dragBoxRef.current.endX = pt.x
       dragBoxRef.current.endY = pt.y
+      // Live selection preview highlight before mouse release
+      const box = dragBoxRef.current
+      if (Math.hypot(box.endX - box.startX, box.endY - box.startY) >= 8) {
+        const p1 = toWorld({ x: Math.min(box.startX, box.endX), y: Math.min(box.startY, box.endY) })
+        const p2 = toWorld({ x: Math.max(box.startX, box.endX), y: Math.max(box.startY, box.endY) })
+        previewIdsRef.current = new Set(
+          engine.units
+            .filter((u) => u.factionId === localId && u.x >= p1.x && u.x <= p2.x && u.y >= p1.y && u.y <= p2.y)
+            .map((u) => u.id),
+        )
+      } else {
+        previewIdsRef.current = new Set()
+      }
     }
     const world = toWorld(pt)
     const hover = engine.camps.find(
@@ -593,10 +691,15 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
   }
 
   const handleMouseUp = (e) => {
+    if (panDragRef.current.active && (e.button === 1 || e.button === 0)) {
+      panDragRef.current.active = false
+      return
+    }
     const engine = engineRef.current
     const box = dragBoxRef.current
     if (!engine || e.button !== 0 || !box.active) return
     box.active = false
+    previewIdsRef.current = new Set()
 
     const dragDist = Math.hypot(box.endX - box.startX, box.endY - box.startY)
     if (dragDist < 8) {
@@ -613,7 +716,31 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
         }
       }
       if (clicked) {
-        setSelection([clicked.id])
+        const now = performance.now()
+        const isDoubleClick =
+          lastClickRef.current.unitId === clicked.id && now - lastClickRef.current.time < 360
+        lastClickRef.current = { time: now, unitId: clicked.id }
+
+        if (isDoubleClick) {
+          // Double-click selects all visible owned dinosaurs of the same type on screen
+          const canvas = canvasRef.current
+          const topLeft = toWorld({ x: 0, y: 0 })
+          const botRight = toWorld({ x: canvas.clientWidth, y: canvas.clientHeight })
+          const matching = engine.units
+            .filter(
+              (u) =>
+                u.factionId === localId &&
+                u.type === clicked.type &&
+                u.x >= topLeft.x &&
+                u.x <= botRight.x &&
+                u.y >= topLeft.y &&
+                u.y <= botRight.y,
+            )
+            .map((u) => u.id)
+          setSelection(matching.length ? matching : [clicked.id])
+        } else {
+          setSelection([clicked.id])
+        }
         soundEngine.playSelect()
         return
       }
@@ -634,6 +761,8 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       )
       if (camp) {
         setSelection([], camp.id)
+        cameraRef.current.x = camp.x
+        cameraRef.current.y = camp.y
         soundEngine.playSelect()
         return
       }
@@ -703,16 +832,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
   return (
     <div className={`game-viewport ${mode ? 'mode-active' : ''}`}>
-      <canvas
-        ref={canvasRef}
-        className="game-canvas"
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onWheel={handleWheel}
-        onContextMenu={(e) => e.preventDefault()}
-      />
-
+      {/* ZONE 1: FIXED 44px TOP RESOURCE & ERA BAR (NEVER OVERLAPS MAP) */}
       {hud && me && (
         <header className="top-bar">
           <div className="res-group">
@@ -739,6 +859,16 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 {me.supplyUsed}/{me.supplyCap}
               </strong>
             </div>
+            {me.idleForagers > 0 && (
+              <button
+                type="button"
+                className="idle-worker-btn"
+                onClick={handleSelectIdleForager}
+                title="Click or press [.] to select & center on an idle Forager"
+              >
+                Idle Forager: {me.idleForagers} [.]
+              </button>
+            )}
           </div>
 
           <div className="top-right-info">
@@ -755,6 +885,9 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 'Solo vs 3 AI'
               )}
             </span>
+            <button type="button" className="wood-btn" onClick={handleCenterOnNest} title="Center on Great Nest [H]">
+              Nest [H]
+            </button>
             <button type="button" className="wood-btn" onClick={handleToggleMute} title="Toggle sound (M)">
               {muted ? 'Sound: Off' : 'Sound: On'}
             </button>
@@ -765,59 +898,73 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
         </header>
       )}
 
-      {hud && (
-        <aside className="victory-panel">
-          <div className="vp-title">PATHS TO VICTORY &amp; SCORE</div>
-          <div className="vp-sub">
-            Domination: hold {requiredCamps}/10 camps (80%) for 15s
-            {me ? ` — you: ${me.campsOwned}/10` : ''}
-          </div>
-          <div className="vp-bar">
-            {hud.factions.map((f) => (
-              <div
-                key={f.id}
-                className="vp-seg"
-                style={{ width: `${f.campPercent}%`, backgroundColor: f.color }}
-                title={`${f.name}: ${f.campsOwned}/10 camps`}
-              />
-            ))}
-            <div className="vp-marker" style={{ left: `${DOMINATION_THRESHOLD * 100}%` }} />
-          </div>
-          {hud.factions.map((f) => (
-            <div key={f.id} className={`vp-row ${f.id === localId ? 'is-me' : ''}`}>
-              <span className="vp-dot" style={{ backgroundColor: f.color }} />
-              <span className="vp-name">{f.name}</span>
-              <span className="vp-camps">{f.campsOwned} camps</span>
-              <strong>{f.score}</strong>
+      {/* ZONE 2: DEDICATED PLAYABLE MAP VIEWPORT (flex: 1, min-height: 0) */}
+      <main className="canvas-stage">
+        <canvas
+          ref={canvasRef}
+          className="game-canvas"
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onWheel={handleWheel}
+          onContextMenu={(e) => e.preventDefault()}
+        />
+
+        {hud && (
+          <aside className="victory-panel">
+            <div className="vp-title">PATHS TO VICTORY &amp; SCORE</div>
+            <div className="vp-sub">
+              Domination: hold {requiredCamps}/10 camps (80%) for 15s
+              {me ? ` — you: ${me.campsOwned}/10` : ''}
             </div>
-          ))}
-        </aside>
-      )}
+            <div className="vp-bar">
+              {hud.factions.map((f) => (
+                <div
+                  key={f.id}
+                  className="vp-seg"
+                  style={{ width: `${f.campPercent}%`, backgroundColor: f.color }}
+                  title={`${f.name}: ${f.campsOwned}/10 camps`}
+                />
+              ))}
+              <div className="vp-marker" style={{ left: `${DOMINATION_THRESHOLD * 100}%` }} />
+            </div>
+            {hud.factions.map((f) => (
+              <div key={f.id} className={`vp-row ${f.id === localId ? 'is-me' : ''}`}>
+                <span className="vp-dot" style={{ backgroundColor: f.color }} />
+                <span className="vp-name">{f.name}</span>
+                <span className="vp-camps">{f.campsOwned} camps</span>
+                <strong>{f.score}</strong>
+              </div>
+            ))}
+          </aside>
+        )}
 
-      {hud && !hud.matchOver && domFaction && (
-        <div className="domination-banner" style={{ borderColor: domFaction.color }}>
-          <div className="dom-label">DOMINATION VICTORY COUNTDOWN</div>
-          <div className="dom-main">
-            <span style={{ color: domFaction.color }}>{domFaction.name}</span> holds {domFaction.campPercent}% —{' '}
-            <span className="dom-timer">{hud.dominationTimer.toFixed(1)}s</span>
+        {hud && !hud.matchOver && domFaction && (
+          <div className="domination-banner" style={{ borderColor: domFaction.color }}>
+            <div className="dom-label">DOMINATION VICTORY COUNTDOWN</div>
+            <div className="dom-main">
+              <span style={{ color: domFaction.color }}>{domFaction.name}</span> holds {domFaction.campPercent}% —{' '}
+              <span className="dom-timer">{hud.dominationTimer.toFixed(1)}s</span>
+            </div>
+            <div className="dom-sub">
+              {domFaction.id === localId
+                ? 'Hold 80% of all camps until the timer ends!'
+                : 'Capture their camps now to break the domination!'}
+            </div>
           </div>
-          <div className="dom-sub">
-            {domFaction.id === localId
-              ? 'Hold 80% of all camps until the timer ends!'
-              : 'Capture their camps now to break the domination!'}
+        )}
+
+        {mode && (
+          <div className="mode-hint">
+            {mode === 'attack_move' && 'Attack-Move: left-click a target location (Esc to cancel)'}
+            {mode === 'rally' && 'Set Rally Point: left-click on the map (Esc to cancel)'}
+            {mode.startsWith('build:') &&
+              `Place ${BUILDING_TYPES[mode.slice(6)].name}: left-click on valid ground (Esc to cancel)`}
           </div>
-        </div>
-      )}
+        )}
+      </main>
 
-      {mode && (
-        <div className="mode-hint">
-          {mode === 'attack_move' && 'Attack-Move: left-click a target location (Esc to cancel)'}
-          {mode === 'rally' && 'Set Rally Point: left-click on the map (Esc to cancel)'}
-          {mode.startsWith('build:') &&
-            `Place ${BUILDING_TYPES[mode.slice(6)].name}: left-click on valid ground (Esc to cancel)`}
-        </div>
-      )}
-
+      {/* ZONE 3: FIXED 188px BOTTOM COMMAND HUD (ZERO CLIPPING) */}
       {hud && !hud.matchOver && me && (
         <footer className="bottom-hud">
           <div className="minimap-frame">
@@ -856,7 +1003,10 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                   <DinoIcon type={selUnits[0].type} color={me.color} size={54} />
                 </div>
                 <div className="insp-body">
-                  <div className="insp-name">{UNIT_TYPES[selUnits[0].type].name}</div>
+                  <div className="insp-name">
+                    {UNIT_TYPES[selUnits[0].type].name}{' '}
+                    <span className="role-pill">{UNIT_TYPES[selUnits[0].type].roleTag}</span>
+                  </div>
                   <div className="insp-hp">
                     <div style={{ width: `${(selUnits[0].hp / selUnits[0].maxHp) * 100}%` }} />
                   </div>
@@ -864,10 +1014,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                     HP {Math.round(selUnits[0].hp)}/{selUnits[0].maxHp} • Attack {UNIT_TYPES[selUnits[0].type].damage} •
                     Armor {UNIT_TYPES[selUnits[0].type].armor}
                     {selUnits[0].type === 'forager' && selUnits[0].carryAmount > 0
-                      ? ` • Carrying ${Math.round(selUnits[0].carryAmount)} ${selUnits[0].carryType}`
+                      ? ` • Carrying ${Math.round(selUnits[0].carryAmount)}/${UNIT_TYPES.forager.carryCapacity} ${selUnits[0].carryType}`
                       : ''}
                   </div>
-                  <div className="insp-role">{UNIT_TYPES[selUnits[0].type].role}</div>
+                  <div className="insp-role">
+                    {UNIT_TYPES[selUnits[0].type].role} — {UNIT_TYPES[selUnits[0].type].strengths}
+                  </div>
                 </div>
               </div>
             ) : selUnits.length > 1 ? (
@@ -932,7 +1084,10 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
             {hoveredTip && (
               <div className="cmd-tooltip" role="tooltip">
                 <div className="tip-head">
-                  <strong>{hoveredTip.title}</strong>
+                  <strong>
+                    {hoveredTip.title}
+                    {hoveredTip.roleTag && <span className="role-pill">{hoveredTip.roleTag}</span>}
+                  </strong>
                   <span className="tip-key">[{hoveredTip.hotkey}]</span>
                 </div>
                 {hoveredTip.costs && hoveredTip.costs.length > 0 && (
@@ -968,11 +1123,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 ].filter(Boolean)
                 const tip = {
                   title: `Train ${u.name}`,
+                  roleTag: u.roleTag,
                   hotkey: u.hotkey,
                   costs,
                   req: u.requiresBuilding ? BUILDING_TYPES[u.requiresBuilding].name : null,
                   reqMet: !missing,
-                  desc: `${u.role} • ${u.maxHp} HP • ${u.damage} Atk • ${u.armor} Armor`,
+                  desc: `${u.role} • ${u.strengths} (${u.maxHp} HP, ${u.damage} Atk, ${u.armor} Armor)`,
                 }
                 return (
                   <button
@@ -984,7 +1140,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                     onMouseEnter={() => setHoveredTip(tip)}
                   >
                     <span className="hotkey-badge">{u.hotkey}</span>
-                    <DinoIcon type={u.id} color={me.color} size={32} />
+                    <DinoIcon type={u.id} color={me.color} size={24} />
                     <span className="cmd-label">{u.shortName}</span>
                   </button>
                 )
@@ -1014,7 +1170,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                     onMouseEnter={() => setHoveredTip(tip)}
                   >
                     <span className="hotkey-badge">{b.hotkey}</span>
-                    <DinoIcon type={b.id} color={me.color} size={32} />
+                    <DinoIcon type={b.id} color={me.color} size={24} />
                     <span className="cmd-label">{b.shortName}</span>
                   </button>
                 )
@@ -1026,12 +1182,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 onMouseEnter={() =>
                   setHoveredTip({
                     title: 'Attack-Move',
-                    hotkey: 'A',
+                    hotkey: 'V',
                     desc: 'Selected army advances and engages any hostile dinosaurs along the way.',
                   })
                 }
               >
-                <span className="hotkey-badge">A</span>
+                <span className="hotkey-badge">V</span>
                 <span className="cmd-glyph">⚔</span>
                 <span className="cmd-label">Attack-Move</span>
               </button>
@@ -1042,12 +1198,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 onMouseEnter={() =>
                   setHoveredTip({
                     title: 'Stop',
-                    hotkey: 'S',
+                    hotkey: 'B',
                     desc: 'Halts all current movement, gathering, or attack orders.',
                   })
                 }
               >
-                <span className="hotkey-badge">S</span>
+                <span className="hotkey-badge">B</span>
                 <span className="cmd-glyph">■</span>
                 <span className="cmd-label">Stop</span>
               </button>
@@ -1058,12 +1214,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 onMouseEnter={() =>
                   setHoveredTip({
                     title: 'Hold Position',
-                    hotkey: 'H',
+                    hotkey: 'N',
                     desc: 'Selected dinosaurs stand their ground and only attack enemies within reach.',
                   })
                 }
               >
-                <span className="hotkey-badge">H</span>
+                <span className="hotkey-badge">N</span>
                 <span className="cmd-glyph">⛨</span>
                 <span className="cmd-label">Hold</span>
               </button>
@@ -1074,12 +1230,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 onMouseEnter={() =>
                   setHoveredTip({
                     title: 'Set Rally Point',
-                    hotkey: 'R',
+                    hotkey: 'G',
                     desc: 'Plants a faction rally flag so newly hatched combat dinos march there automatically.',
                   })
                 }
               >
-                <span className="hotkey-badge">R</span>
+                <span className="hotkey-badge">G</span>
                 <span className="cmd-glyph">⚑</span>
                 <span className="cmd-label">Rally Point</span>
               </button>

@@ -527,7 +527,7 @@ export function Lobby({ clientId, onStartMatch }) {
                   <div className="legend-info">
                     <div className="legend-top">
                       <strong>
-                        [{u.hotkey}] {u.name}
+                        [{u.hotkey}] {u.name} <span className="role-pill">{u.roleTag}</span>
                       </strong>
                       <span className="amber-cost">
                         {u.requiresBuilding
@@ -535,7 +535,9 @@ export function Lobby({ clientId, onStartMatch }) {
                           : 'Available at start'}
                       </span>
                     </div>
-                    <span className="legend-role">{u.role}</span>
+                    <span className="legend-role">
+                      {u.role} — {u.strengths}
+                    </span>
                   </div>
                 </div>
               ))}
@@ -549,7 +551,10 @@ export function Lobby({ clientId, onStartMatch }) {
                 <strong>Right-Click:</strong> Move, attack, capture camps (4s), or send Foragers to gather Food / Wood / Stone
               </li>
               <li>
-                <strong>Space:</strong> Select All Army • <strong>Q W E F T:</strong> Train • <strong>Z X C:</strong> Build • <strong>Arrows / Screen Edge / Wheel:</strong> Camera
+                <strong>WASD / Arrows / Middle-Drag / Wheel:</strong> Smooth camera pan &amp; cursor zoom • <strong>H / Home:</strong> Center on Great Nest
+              </li>
+              <li>
+                <strong>Q E R F T:</strong> Train Dinos • <strong>Z X C:</strong> Build • <strong>Space:</strong> Select Army • <strong>.</strong> Idle Forager
               </li>
               <li>
                 <strong>Victory:</strong> Hold <strong>80% of all camps (8/10)</strong> for <strong>15 seconds</strong>!

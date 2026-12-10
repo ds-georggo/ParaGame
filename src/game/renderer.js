@@ -9,17 +9,17 @@ import {
   WORLD_WIDTH,
 } from './constants.js'
 
+export const CAMERA_OVERSCROLL = 260
+
 export function clampCamera(camera, viewW, viewH) {
   const halfW = viewW / (2 * camera.zoom)
   const halfH = viewH / (2 * camera.zoom)
-  camera.x =
-    halfW * 2 >= WORLD_WIDTH
-      ? WORLD_WIDTH / 2
-      : Math.max(halfW, Math.min(WORLD_WIDTH - halfW, camera.x))
-  camera.y =
-    halfH * 2 >= WORLD_HEIGHT
-      ? WORLD_HEIGHT / 2
-      : Math.max(halfH, Math.min(WORLD_HEIGHT - halfH, camera.y))
+  const minX = halfW - CAMERA_OVERSCROLL
+  const maxX = WORLD_WIDTH - halfW + CAMERA_OVERSCROLL
+  const minY = halfH - CAMERA_OVERSCROLL
+  const maxY = WORLD_HEIGHT - halfH + CAMERA_OVERSCROLL
+  camera.x = minX >= maxX ? WORLD_WIDTH / 2 : Math.max(minX, Math.min(maxX, camera.x))
+  camera.y = minY >= maxY ? WORLD_HEIGHT / 2 : Math.max(minY, Math.min(maxY, camera.y))
 }
 
 export function screenToWorld(sx, sy, camera, viewW, viewH) {
@@ -289,15 +289,20 @@ export function renderMinimap({ ctx, width, height, terrainCanvas, fog, engine, 
     ctx.restore()
   }
 
-  // Crisp white camera viewport rectangle
-  const rectW = (viewW / camera.zoom) * sx
-  const rectH = (viewH / camera.zoom) * sy
-  const rectX = (camera.x - viewW / (2 * camera.zoom)) * sx
-  const rectY = (camera.y - viewH / (2 * camera.zoom)) * sy
+  // Crisp white camera viewport rectangle clamped cleanly inside the Minimap border
+  const rawX = (camera.x - viewW / (2 * camera.zoom)) * sx
+  const rawY = (camera.y - viewH / (2 * camera.zoom)) * sy
+  const rawW = (viewW / camera.zoom) * sx
+  const rawH = (viewH / camera.zoom) * sy
+
+  const x1 = Math.max(1, Math.min(width - 2, rawX))
+  const y1 = Math.max(1, Math.min(height - 2, rawY))
+  const x2 = Math.max(x1 + 4, Math.min(width - 1, rawX + rawW))
+  const y2 = Math.max(y1 + 4, Math.min(height - 1, rawY + rawH))
 
   ctx.strokeStyle = '#ffffff'
   ctx.lineWidth = 1.6
-  ctx.strokeRect(rectX, rectY, rectW, rectH)
+  ctx.strokeRect(x1, y1, x2 - x1, y2 - y1)
 }
 
 function drawNestCamp(ctx, camp, engine, isSelected, isHovered, isVisible) {
