@@ -176,6 +176,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     }
     setHud(engine.getHudState())
 
+    let cancelled = false
     let channel = null
     if (matchConfig.mode === 'multiplayer') {
       channel = createRoomChannel(matchConfig.roomCode, clientId)
@@ -183,7 +184,16 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
         channelRef.current = channel
         channel
           .on('broadcast', { event: 'cmd' }, ({ payload }) => {
-            if (isAuthority && payload) applyCommand(engine, payload)
+            if (isAuthority && payload) {
+              applyCommand(engine, payload)
+              // Push immediate state update after processing remote player command
+              broadcastEvent('state_sync', engine.exportSnapshot())
+            }
+          })
+          .on('broadcast', { event: 'client_ready' }, () => {
+            if (isAuthority) {
+              broadcastEvent('state_sync', engine.exportSnapshot())
+            }
           })
           .on('broadcast', { event: 'state_sync' }, ({ payload }) => {
             if (!isAuthority && payload) engine.applySnapshot(payload)
@@ -191,7 +201,14 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
           .on('broadcast', { event: 'match_over' }, ({ payload }) => {
             if (!isAuthority && payload?.snapshot) engine.applySnapshot(payload.snapshot)
           })
-          .subscribe((status) => setNetConnected(status === 'SUBSCRIBED'))
+          .subscribe((status) => {
+            if (cancelled) return
+            const ok = status === 'SUBSCRIBED'
+            setNetConnected(ok)
+            if (ok && !isAuthority) {
+              channel.send({ type: 'broadcast', event: 'client_ready', payload: { clientId } }).catch(() => {})
+            }
+          })
       }
     }
 
@@ -321,9 +338,10 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     rafId = requestAnimationFrame(frame)
 
     return () => {
+      cancelled = true
       cancelAnimationFrame(rafId)
       if (supabase && channel) supabase.removeChannel(channel)
-      channelRef.current = null
+      if (channelRef.current === channel) channelRef.current = null
     }
   }, [matchConfig, clientId, isAuthority, broadcastEvent, localId, refreshSel])
 

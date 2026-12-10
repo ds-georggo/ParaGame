@@ -10,7 +10,7 @@ import {
 import { createTerrainCanvas } from '../game/terrain'
 import {
   buildInviteLink,
-  createRoomChannel,
+  createLobbyChannel,
   generateRoomCode,
   getRoomCodeFromUrl,
   isSupabaseConfigured,
@@ -145,20 +145,28 @@ function LobbyBackgroundCanvas() {
 }
 
 function buildFourFactionRoster(humans) {
-  const usedColors = new Set(humans.map((h) => h.color))
-  const availableColors = NEON_COLORS.map((c) => c.hex).filter((hex) => !usedColors.has(hex))
+  const usedColors = new Set()
+  const palette = NEON_COLORS.map((c) => c.hex)
 
-  const roster = humans.slice(0, 4).map((h, idx) => ({
-    id: `f_${idx}`,
-    name: h.name || `Commander ${idx + 1}`,
-    color: h.color,
-    isBot: false,
-    clientId: h.clientId,
-  }))
+  const roster = humans.slice(0, 4).map((h, idx) => {
+    let color = h.color
+    if (!color || usedColors.has(color)) {
+      color = palette.find((hex) => !usedColors.has(hex)) || palette[idx % palette.length]
+    }
+    usedColors.add(color)
+    return {
+      id: `f_${idx}`,
+      name: h.name || `Commander ${idx + 1}`,
+      color,
+      isBot: false,
+      clientId: h.clientId,
+    }
+  })
 
   let botIdx = 0
   while (roster.length < 4) {
-    const color = availableColors.shift() || NEON_COLORS[roster.length % NEON_COLORS.length].hex
+    const color = palette.find((hex) => !usedColors.has(hex)) || palette[roster.length % palette.length]
+    usedColors.add(color)
     roster.push({
       id: `f_${roster.length}`,
       name: BOT_NAMES[botIdx % BOT_NAMES.length],
@@ -182,21 +190,25 @@ export function Lobby({ clientId, onStartMatch }) {
   const [mode, setMode] = useState(() => (initialRoomFromUrl ? 'multiplayer' : 'singleplayer'))
   const [copied, setCopied] = useState(false)
 
-  // Multiplayer room state
+  // Multiplayer room state (powered by reliable Broadcast peer discovery)
   const [roomStatus, setRoomStatus] = useState('disconnected') // disconnected | connecting | connected | error
   const [peers, setPeers] = useState([])
   const channelRef = useRef(null)
+  const peersMapRef = useRef(new Map())
   const joinedAtRef = useRef(Date.now())
+  const selfInfoRef = useRef({ name: playerName, color: selectedColor })
 
   useEffect(() => {
+    selfInfoRef.current = { name: playerName.trim() || 'Commander', color: selectedColor }
     localStorage.setItem('paragame_name', playerName)
-  }, [playerName])
+  }, [playerName, selectedColor])
 
-  // Manage Supabase Realtime Presence & Broadcast for Multiplayer Room mode
+  // Manage Supabase Realtime Broadcast peer discovery & match_start on dedicated lobby channel
   useEffect(() => {
     if (mode !== 'multiplayer' || !isSupabaseConfigured) {
       setRoomStatus('disconnected')
       setPeers([])
+      peersMapRef.current.clear()
       return
     }
 
@@ -204,39 +216,77 @@ export function Lobby({ clientId, onStartMatch }) {
     if (!cleanCode) {
       setRoomStatus('disconnected')
       setPeers([])
+      peersMapRef.current.clear()
       return
     }
 
+    let cancelled = false
     setRoomStatus('connecting')
     joinedAtRef.current = Date.now()
-    const channel = createRoomChannel(cleanCode, clientId)
+    peersMapRef.current = new Map()
+
+    const channel = createLobbyChannel(cleanCode, clientId)
     if (!channel) return
     channelRef.current = channel
 
-    const syncPresenceList = () => {
-      const state = channel.presenceState()
-      const list = []
-      for (const [key, entries] of Object.entries(state)) {
-        if (!entries || entries.length === 0) continue
-        const latest = entries[entries.length - 1]
-        list.push({
-          clientId: key,
-          name: latest.name || 'Commander',
-          color: latest.color || NEON_COLORS[0].hex,
-          joinedAt: latest.joinedAt || 0,
-        })
+    const publishPeersState = () => {
+      if (cancelled) return
+      const now = Date.now()
+      for (const [key, peer] of peersMapRef.current.entries()) {
+        if (key !== clientId && now - peer.lastSeen > 7500) {
+          peersMapRef.current.delete(key)
+        }
       }
-      list.sort((a, b) => a.joinedAt - b.joinedAt || a.clientId.localeCompare(b.clientId))
+      const list = Array.from(peersMapRef.current.values()).sort(
+        (a, b) => a.joinedAt - b.joinedAt || a.clientId.localeCompare(b.clientId),
+      )
       setPeers(list)
     }
 
+    const buildSelfPayload = () => ({
+      clientId,
+      name: selfInfoRef.current.name,
+      color: selfInfoRef.current.color,
+      joinedAt: joinedAtRef.current,
+    })
+
+    const upsertPeer = (p) => {
+      if (!p?.clientId) return
+      peersMapRef.current.set(p.clientId, {
+        clientId: p.clientId,
+        name: p.name || 'Commander',
+        color: p.color || NEON_COLORS[0].hex,
+        joinedAt: p.joinedAt || Date.now(),
+        lastSeen: Date.now(),
+      })
+      publishPeersState()
+    }
+
+    let heartbeatId = null
+
     channel
-      .on('presence', { event: 'sync' }, syncPresenceList)
-      .on('presence', { event: 'join' }, syncPresenceList)
-      .on('presence', { event: 'leave' }, syncPresenceList)
+      .on('broadcast', { event: 'lobby_hello' }, ({ payload }) => {
+        upsertPeer(payload)
+        // Reply immediately so the joining player sees us right away
+        if (channelRef.current === channel) {
+          channel.send({ type: 'broadcast', event: 'lobby_state', payload: buildSelfPayload() }).catch(() => {})
+        }
+      })
+      .on('broadcast', { event: 'lobby_state' }, ({ payload }) => {
+        upsertPeer(payload)
+      })
+      .on('broadcast', { event: 'lobby_leave' }, ({ payload }) => {
+        if (payload?.clientId && payload.clientId !== clientId) {
+          peersMapRef.current.delete(payload.clientId)
+          publishPeersState()
+        }
+      })
       .on('broadcast', { event: 'match_start' }, ({ payload }) => {
-        if (!payload?.factions) return
-        const localFaction = payload.factions.find((f) => f.clientId === clientId)
+        if (cancelled || !payload?.factions) return
+        const localFaction =
+          payload.factions.find((f) => f.clientId === clientId) ||
+          payload.factions.find((f) => f.clientId !== payload.hostClientId) ||
+          payload.factions[1]
         if (!localFaction) return
         onStartMatch({
           mode: 'multiplayer',
@@ -247,38 +297,51 @@ export function Lobby({ clientId, onStartMatch }) {
           seed: payload.seed || 1337,
         })
       })
-      .subscribe(async (status) => {
+      .subscribe((status) => {
+        if (cancelled) return
         if (status === 'SUBSCRIBED') {
           setRoomStatus('connected')
-          await channel.track({
-            name: playerName.trim() || 'Commander',
-            color: selectedColor,
-            joinedAt: joinedAtRef.current,
-          })
+          upsertPeer(buildSelfPayload())
+          channel.send({ type: 'broadcast', event: 'lobby_hello', payload: buildSelfPayload() }).catch(() => {})
+          heartbeatId = window.setInterval(() => {
+            if (cancelled || channelRef.current !== channel) return
+            upsertPeer(buildSelfPayload())
+            channel.send({ type: 'broadcast', event: 'lobby_state', payload: buildSelfPayload() }).catch(() => {})
+          }, 2000)
         } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           setRoomStatus('error')
         }
       })
 
     return () => {
-      if (supabase && channel) {
-        supabase.removeChannel(channel)
+      cancelled = true
+      if (heartbeatId) window.clearInterval(heartbeatId)
+      if (channel) {
+        channel.send({ type: 'broadcast', event: 'lobby_leave', payload: { clientId } }).catch(() => {})
+        if (supabase) supabase.removeChannel(channel)
       }
-      channelRef.current = null
+      if (channelRef.current === channel) channelRef.current = null
     }
-    // Reconnect when roomCode or mode changes; name/color updates are tracked below
+    // Reconnect when roomCode or mode changes; name/color updates are broadcast below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, roomCode, clientId])
 
-  // Update presence metadata live when player edits name or color while connected
+  // Broadcast name/color updates live while connected
   useEffect(() => {
     if (mode !== 'multiplayer' || roomStatus !== 'connected' || !channelRef.current) return
-    channelRef.current.track({
+    const payload = {
+      clientId,
       name: playerName.trim() || 'Commander',
       color: selectedColor,
       joinedAt: joinedAtRef.current,
-    })
-  }, [playerName, selectedColor, mode, roomStatus])
+    }
+    peersMapRef.current.set(clientId, { ...payload, lastSeen: Date.now() })
+    const list = Array.from(peersMapRef.current.values()).sort(
+      (a, b) => a.joinedAt - b.joinedAt || a.clientId.localeCompare(b.clientId),
+    )
+    setPeers(list)
+    channelRef.current.send({ type: 'broadcast', event: 'lobby_state', payload }).catch(() => {})
+  }, [playerName, selectedColor, mode, roomStatus, clientId])
 
   const isHost = useMemo(() => {
     if (peers.length === 0) return true
@@ -337,6 +400,7 @@ export function Lobby({ clientId, onStartMatch }) {
         seed,
       },
     })
+    await new Promise((r) => setTimeout(r, 120))
 
     const localFaction = roster.find((f) => f.clientId === clientId) || roster[0]
     onStartMatch({

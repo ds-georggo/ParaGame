@@ -15,6 +15,20 @@ export const supabase = isSupabaseConfigured
     })
   : null
 
+export function createLobbyChannel(roomCode, clientId) {
+  if (!supabase) return null
+  const safeCode = String(roomCode || 'DEFAULT')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+  return supabase.channel(`paragame-lobby-${safeCode}`, {
+    config: {
+      broadcast: { self: false, ack: true },
+      presence: { key: clientId },
+    },
+  })
+}
+
 export function createRoomChannel(roomCode, clientId) {
   if (!supabase) return null
   const safeCode = String(roomCode || 'DEFAULT')
@@ -23,7 +37,7 @@ export function createRoomChannel(roomCode, clientId) {
     .replace(/[^A-Z0-9_-]/g, '')
   return supabase.channel(`paragame-${safeCode}`, {
     config: {
-      broadcast: { self: false },
+      broadcast: { self: false, ack: false },
       presence: { key: clientId },
     },
   })
