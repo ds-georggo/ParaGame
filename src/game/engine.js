@@ -11,8 +11,8 @@ import {
   UNIT_TYPES,
   WORLD_HEIGHT,
   WORLD_WIDTH,
-} from './constants'
-import { BotController } from './ai'
+} from './constants.js'
+import { BotController } from './ai.js'
 
 export class GameEngine {
   constructor({ factions, localFactionId, isAuthority = true, callbacks = {} }) {

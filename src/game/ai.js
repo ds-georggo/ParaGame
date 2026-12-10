@@ -1,4 +1,4 @@
-import { CAMP_CAPTURE_RADIUS, DOMINATION_THRESHOLD, MAX_UNITS_PER_FACTION, UNIT_TYPES } from './constants'
+import { CAMP_CAPTURE_RADIUS, DOMINATION_THRESHOLD, MAX_UNITS_PER_FACTION, UNIT_TYPES } from './constants.js'
 
 export class BotController {
   constructor() {
