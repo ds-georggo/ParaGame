@@ -1,16 +1,26 @@
 import {
   AMBER_PER_CAMP_PER_SEC,
   BASE_AMBER_TRICKLE,
+  BASE_MEAT_TRICKLE,
+  BASE_SUPPLY_CAP,
   CAMP_CAPTURE_RADIUS,
   CAMP_CAPTURE_TIME,
   CAMP_LAYOUT,
+  CAMP_MAX_HP,
   DOMINATION_COUNTDOWN_SECONDS,
   DOMINATION_THRESHOLD,
+  MAX_QUEUE_LENGTH,
   MAX_UNITS_PER_FACTION,
+  MEAT_PER_CAMP_PER_SEC,
   STARTING_AMBER,
+  STARTING_MEAT,
+  SUPPLY_PER_CAMP,
   UNIT_TYPES,
+  WILD_COLOR,
+  WILD_FACTION_ID,
   WORLD_HEIGHT,
   WORLD_WIDTH,
+  getEpochForCamps,
 } from './constants.js'
 import { BotController } from './ai.js'
 
@@ -39,6 +49,7 @@ export class GameEngine {
       isBot: Boolean(f.isBot),
       clientId: f.clientId || null,
       amber: STARTING_AMBER,
+      meat: STARTING_MEAT,
       campsCaptured: 0,
       dinosSpawned: 0,
       kills: 0,
@@ -51,28 +62,55 @@ export class GameEngine {
         name: c.name,
         x: c.x,
         y: c.y,
+        hp: CAMP_MAX_HP,
+        maxHp: CAMP_MAX_HP,
         ownerId: ownerFaction ? ownerFaction.id : null,
         capturingFactionId: null,
-        captureProgress: 0, // 0..1
+        captureProgress: 0,
         contested: false,
         pulse: 0,
+        queue: [], // [{ type, remaining, total }]
+        rallyX: null,
+        rallyY: null,
       }
     })
 
     this.units = []
-    this.effects = [] // visual effects: bites, stomps, capture rings, move markers, deaths
+    this.effects = []
 
     // Spawn 2 initial Velociraptors at each faction's starting corner camp
     for (const faction of this.factions) {
       const startCamp = this.camps[faction.slot]
       if (startCamp) {
-        this._createUnit(faction.id, 'raptor', startCamp.x - 24, startCamp.y + 34, false)
-        this._createUnit(faction.id, 'raptor', startCamp.x + 24, startCamp.y + 34, false)
+        const dirX = startCamp.x < WORLD_WIDTH / 2 ? 1 : -1
+        const dirY = startCamp.y < WORLD_HEIGHT / 2 ? 1 : -1
+        this._createUnit(faction.id, 'raptor', startCamp.x + dirX * 62, startCamp.y + dirY * 22, false)
+        this._createUnit(faction.id, 'raptor', startCamp.x + dirX * 22, startCamp.y + dirY * 62, false)
       }
+    }
+
+    // Spawn roaming feral dinosaur guards at neutral camps
+    for (const layout of CAMP_LAYOUT) {
+      if (layout.cornerSlot !== null || !layout.feralGuards?.length) continue
+      layout.feralGuards.forEach((type, idx) => {
+        const ang = (idx / layout.feralGuards.length) * Math.PI * 2 + 0.6
+        const gx = layout.x + Math.cos(ang) * 74
+        const gy = layout.y + Math.sin(ang) * 74
+        const guard = this._createUnit(WILD_FACTION_ID, type, gx, gy, false)
+        if (guard) {
+          guard.homeCampId = layout.id
+          guard.homeX = layout.x
+          guard.homeY = layout.y
+          guard.patrolTimer = 1 + idx * 1.4
+        }
+      })
     }
   }
 
   getFaction(factionId) {
+    if (factionId === WILD_FACTION_ID) {
+      return { id: WILD_FACTION_ID, name: 'Feral Wildlife', color: WILD_COLOR, isBot: true }
+    }
     return this.factions.find((f) => f.id === factionId) || null
   }
 
@@ -82,7 +120,23 @@ export class GameEngine {
 
   getFactionIncome(factionId) {
     const campCount = this.getOwnedCamps(factionId).length
-    return campCount > 0 ? campCount * AMBER_PER_CAMP_PER_SEC : BASE_AMBER_TRICKLE
+    return {
+      amber: campCount > 0 ? campCount * AMBER_PER_CAMP_PER_SEC : BASE_AMBER_TRICKLE,
+      meat: campCount > 0 ? campCount * MEAT_PER_CAMP_PER_SEC : BASE_MEAT_TRICKLE,
+    }
+  }
+
+  getFactionSupplyCap(factionId) {
+    const campCount = this.getOwnedCamps(factionId).length
+    return Math.min(MAX_UNITS_PER_FACTION, BASE_SUPPLY_CAP + campCount * SUPPLY_PER_CAMP)
+  }
+
+  getFactionSupplyUsed(factionId) {
+    const alive = this.units.filter((u) => u.factionId === factionId).length
+    const queued = this.camps
+      .filter((c) => c.ownerId === factionId)
+      .reduce((sum, c) => sum + c.queue.length, 0)
+    return alive + queued
   }
 
   _createUnit(factionId, unitType, x, y, countAsSpawned = true) {
@@ -94,8 +148,8 @@ export class GameEngine {
       id,
       factionId,
       type: unitType,
-      x: Math.max(24, Math.min(WORLD_WIDTH - 24, x)),
-      y: Math.max(24, Math.min(WORLD_HEIGHT - 24, y)),
+      x: Math.max(30, Math.min(WORLD_WIDTH - 30, x)),
+      y: Math.max(30, Math.min(WORLD_HEIGHT - 30, y)),
       vx: 0,
       vy: 0,
       angle,
@@ -103,7 +157,8 @@ export class GameEngine {
       maxHp: spec.maxHp,
       cooldown: 0,
       hasOrder: false,
-      orderType: null, // 'move' | 'attack' | 'camp'
+      orderType: null, // 'move' | 'attack' | 'attack_move' | 'camp' | 'hold'
+      holdPosition: false,
       targetX: x,
       targetY: y,
       targetUnitId: null,
@@ -112,37 +167,69 @@ export class GameEngine {
       hitFlash: 0,
       shielded: false,
       animPhase: Math.random() * Math.PI * 2,
+      homeCampId: null,
+      homeX: x,
+      homeY: y,
+      patrolTimer: 0,
     }
     this.units.push(unit)
     if (countAsSpawned) {
       const faction = this.getFaction(factionId)
-      if (faction) faction.dinosSpawned += 1
+      if (faction && factionId !== WILD_FACTION_ID) faction.dinosSpawned += 1
     }
     return unit
   }
 
-  spawnUnit(factionId, unitType, campId) {
+  // Queue a dinosaur for hatching at an owned nest (deducts Amber + Meat immediately)
+  queueUnit(factionId, unitType, campId) {
+    if (this.matchOver) return false
+    const faction = this.getFaction(factionId)
+    const spec = UNIT_TYPES[unitType]
+    if (!faction || !spec || factionId === WILD_FACTION_ID) return false
+
+    if (this.getFactionSupplyUsed(factionId) >= this.getFactionSupplyCap(factionId)) return false
+    if (faction.amber < spec.cost || faction.meat < spec.meatCost) return false
+
+    let camp = this.camps.find((c) => c.id === campId && c.ownerId === factionId)
+    if (!camp) camp = this.camps.find((c) => c.ownerId === factionId && c.queue.length < MAX_QUEUE_LENGTH)
+    if (!camp || camp.queue.length >= MAX_QUEUE_LENGTH) return false
+
+    faction.amber -= spec.cost
+    faction.meat -= spec.meatCost
+    camp.queue.push({
+      type: unitType,
+      remaining: spec.hatchTime,
+      total: spec.hatchTime,
+    })
+    return true
+  }
+
+  // Direct spawn helper (used when hatch finishes or tests)
+  spawnUnit(factionId, unitType, campId, free = false) {
     if (this.matchOver) return null
     const faction = this.getFaction(factionId)
     const spec = UNIT_TYPES[unitType]
     if (!faction || !spec) return null
 
-    const currentCount = this.units.filter((u) => u.factionId === factionId).length
-    if (currentCount >= MAX_UNITS_PER_FACTION) return null
-    if (faction.amber < spec.cost) return null
-
     let camp = this.camps.find((c) => c.id === campId && c.ownerId === factionId)
-    if (!camp) {
-      camp = this.camps.find((c) => c.ownerId === factionId)
-    }
+    if (!camp) camp = this.camps.find((c) => c.ownerId === factionId)
     if (!camp) return null
 
-    faction.amber -= spec.cost
+    if (!free) {
+      if (this.units.filter((u) => u.factionId === factionId).length >= this.getFactionSupplyCap(factionId)) {
+        return null
+      }
+      if (faction.amber < spec.cost || faction.meat < spec.meatCost) return null
+      faction.amber -= spec.cost
+      faction.meat -= spec.meatCost
+    }
 
-    // Spawn around camp perimeter facing center
-    const baseAngle = Math.atan2(WORLD_HEIGHT / 2 - camp.y, WORLD_WIDTH / 2 - camp.x)
-    const spread = (Math.random() - 0.5) * 1.4
-    const dist = 42 + Math.random() * 14
+    const baseAngle =
+      camp.rallyX !== null && camp.rallyY !== null
+        ? Math.atan2(camp.rallyY - camp.y, camp.rallyX - camp.x)
+        : Math.atan2(WORLD_HEIGHT / 2 - camp.y, WORLD_WIDTH / 2 - camp.x)
+    const spread = (Math.random() - 0.5) * 1.1
+    const dist = 56 + Math.random() * 14
     const sx = camp.x + Math.cos(baseAngle + spread) * dist
     const sy = camp.y + Math.sin(baseAngle + spread) * dist
 
@@ -157,6 +244,9 @@ export class GameEngine {
         age: 0,
         duration: 0.45,
       })
+      if (camp.rallyX !== null && camp.rallyY !== null) {
+        this.commandMoveOrAttack(factionId, [unit.id], camp.rallyX, camp.rallyY, null, null, 'attack_move')
+      }
       if (factionId === this.localFactionId || unitType === 'trex') {
         this.callbacks.onSpawn?.(unitType, factionId)
       }
@@ -164,44 +254,101 @@ export class GameEngine {
     return unit
   }
 
-  commandMoveOrAttack(factionId, unitIds, targetX, targetY, targetUnitId = null, targetCampId = null) {
+  setRallyPoint(factionId, campId, x, y) {
+    const camp = this.camps.find((c) => c.id === campId && c.ownerId === factionId)
+    if (!camp) return false
+    camp.rallyX = Math.max(40, Math.min(WORLD_WIDTH - 40, x))
+    camp.rallyY = Math.max(40, Math.min(WORLD_HEIGHT - 40, y))
+    if (factionId === this.localFactionId) {
+      const faction = this.getFaction(factionId)
+      this.effects.push({
+        type: 'move_marker',
+        x: camp.rallyX,
+        y: camp.rallyY,
+        color: faction?.color || '#d97706',
+        age: 0,
+        duration: 0.55,
+      })
+    }
+    return true
+  }
+
+  commandStop(factionId, unitIds) {
+    if (!unitIds?.length) return
+    const idSet = new Set(unitIds)
+    for (const u of this.units) {
+      if (u.factionId === factionId && idSet.has(u.id)) {
+        u.hasOrder = false
+        u.orderType = null
+        u.holdPosition = false
+        u.targetUnitId = null
+        u.targetCampId = null
+      }
+    }
+  }
+
+  commandHoldPosition(factionId, unitIds) {
+    if (!unitIds?.length) return
+    const idSet = new Set(unitIds)
+    for (const u of this.units) {
+      if (u.factionId === factionId && idSet.has(u.id)) {
+        u.hasOrder = false
+        u.orderType = 'hold'
+        u.holdPosition = true
+        u.targetUnitId = null
+        u.targetCampId = null
+      }
+    }
+  }
+
+  commandMoveOrAttack(
+    factionId,
+    unitIds,
+    targetX,
+    targetY,
+    targetUnitId = null,
+    targetCampId = null,
+    explicitOrderType = null,
+  ) {
     if (this.matchOver || !unitIds || unitIds.length === 0) return
     const idSet = new Set(unitIds)
     const selected = this.units.filter((u) => u.factionId === factionId && idSet.has(u.id))
     if (selected.length === 0) return
 
-    const clampX = Math.max(24, Math.min(WORLD_WIDTH - 24, targetX))
-    const clampY = Math.max(24, Math.min(WORLD_HEIGHT - 24, targetY))
+    const clampX = Math.max(30, Math.min(WORLD_WIDTH - 30, targetX))
+    const clampY = Math.max(30, Math.min(WORLD_HEIGHT - 30, targetY))
 
     const count = selected.length
     selected.forEach((unit, idx) => {
-      // Spread formation around target point so units don't collide onto one pixel
       let ox = 0
       let oy = 0
       if (count > 1) {
         const ring = idx === 0 ? 0 : Math.floor((idx - 1) / 6) + 1
         const ringCount = ring === 0 ? 1 : 6 * ring
         const angle = ((idx - 1) / ringCount) * Math.PI * 2 + ring * 0.45
-        const spacing = targetCampId !== null ? 24 : 28
+        const spacing = targetCampId !== null ? 28 : 34
         ox = ring === 0 ? 0 : Math.cos(angle) * ring * spacing
         oy = ring === 0 ? 0 : Math.sin(angle) * ring * spacing
       }
 
       unit.hasOrder = true
-      unit.targetX = Math.max(24, Math.min(WORLD_WIDTH - 24, clampX + ox))
-      unit.targetY = Math.max(24, Math.min(WORLD_HEIGHT - 24, clampY + oy))
+      unit.holdPosition = false
+      unit.targetX = Math.max(30, Math.min(WORLD_WIDTH - 30, clampX + ox))
+      unit.targetY = Math.max(30, Math.min(WORLD_HEIGHT - 30, clampY + oy))
       unit.targetUnitId = targetUnitId
       unit.targetCampId = targetCampId
-      unit.orderType = targetUnitId ? 'attack' : targetCampId !== null ? 'camp' : 'move'
+      unit.orderType =
+        explicitOrderType || (targetUnitId ? 'attack' : targetCampId !== null ? 'camp' : 'move')
     })
 
     if (factionId === this.localFactionId) {
       const faction = this.getFaction(factionId)
+      const isAggressive = Boolean(targetUnitId || explicitOrderType === 'attack_move')
       this.effects.push({
-        type: targetUnitId ? 'attack_marker' : 'move_marker',
+        type: isAggressive ? 'attack_marker' : 'move_marker',
         x: clampX,
         y: clampY,
-        color: targetUnitId ? '#ff4d6d' : faction?.color || '#00f5ff',
+        color: isAggressive ? '#dc2626' : faction?.color || '#2563eb',
         age: 0,
         duration: 0.55,
       })
@@ -212,7 +359,6 @@ export class GameEngine {
     const dt = Math.min(rawDt, 0.05)
     this.time += dt
 
-    // Update visual effects even if match ended
     for (let i = this.effects.length - 1; i >= 0; i--) {
       this.effects[i].age += dt
       if (this.effects[i].age >= this.effects[i].duration) {
@@ -222,17 +368,33 @@ export class GameEngine {
 
     if (this.matchOver) return
 
-    // 1. Amber economy
+    // 1. Dual-resource economy (Amber + Meat/Eggs)
     for (const faction of this.factions) {
-      faction.amber += this.getFactionIncome(faction.id) * dt
+      const inc = this.getFactionIncome(faction.id)
+      faction.amber += inc.amber * dt
+      faction.meat += inc.meat * dt
     }
 
-    // 2. Smart AI Bots (only authoritative host runs AI decisions)
+    // 2. Process nest production queues (hatch eggs into dinosaurs)
+    for (const camp of this.camps) {
+      if (camp.ownerId && camp.queue.length > 0) {
+        const active = camp.queue[0]
+        active.remaining -= dt
+        if (active.remaining <= 0) {
+          camp.queue.shift()
+          if (this.isAuthority) {
+            this.spawnUnit(camp.ownerId, active.type, camp.id, true)
+          }
+        }
+      }
+    }
+
+    // 3. Smart AI Bots (authoritative host only)
     if (this.isAuthority) {
       this.botController.update(this, dt)
     }
 
-    // 3. Compute Triceratops shield aura for allied Velociraptors
+    // 4. Triceratops armor shield aura for nearby allied raptors
     const trikes = this.units.filter((u) => u.type === 'trike')
     for (const u of this.units) {
       if (u.type === 'raptor') {
@@ -246,7 +408,31 @@ export class GameEngine {
       }
     }
 
-    // 4. Unit AI, steering, separation, and combat
+    // 5. Feral guard roaming AI near neutral nests
+    for (const unit of this.units) {
+      if (unit.factionId !== WILD_FACTION_ID) continue
+      const distHome = Math.hypot(unit.x - unit.homeX, unit.y - unit.homeY)
+      if (distHome > 180) {
+        unit.hasOrder = true
+        unit.orderType = 'move'
+        unit.targetX = unit.homeX
+        unit.targetY = unit.homeY
+        unit.targetUnitId = null
+      } else if (!unit.hasOrder) {
+        unit.patrolTimer -= dt
+        if (unit.patrolTimer <= 0) {
+          unit.patrolTimer = 2.5 + Math.random() * 2.5
+          const ang = Math.random() * Math.PI * 2
+          const r = 48 + Math.random() * 58
+          unit.hasOrder = true
+          unit.orderType = 'move'
+          unit.targetX = unit.homeX + Math.cos(ang) * r
+          unit.targetY = unit.homeY + Math.sin(ang) * r
+        }
+      }
+    }
+
+    // 6. Unit steering, separation, hold position, attack-move, and combat
     const unitById = new Map(this.units.map((u) => [u.id, u]))
     const deadIds = new Set()
 
@@ -254,10 +440,9 @@ export class GameEngine {
       if (deadIds.has(unit.id)) continue
       const spec = UNIT_TYPES[unit.type]
       unit.cooldown = Math.max(0, unit.cooldown - dt)
-      unit.attackAnim = Math.max(0, unit.attackAnim - dt * 3.5)
+      unit.attackAnim = Math.max(0, unit.attackAnim - dt * 3.6)
       unit.hitFlash = Math.max(0, unit.hitFlash - dt * 4.5)
 
-      // Determine combat target
       let enemy = null
       if (unit.targetUnitId) {
         const direct = unitById.get(unit.targetUnitId)
@@ -272,9 +457,15 @@ export class GameEngine {
         }
       }
 
-      // Auto-acquire nearby enemy if none locked (opportunistic RTS combat)
       if (!enemy) {
-        let bestDist = spec.aggroRange
+        const searchRange = unit.holdPosition
+          ? spec.attackRange + 34
+          : unit.factionId === WILD_FACTION_ID
+            ? 155
+            : unit.orderType === 'attack_move'
+              ? spec.aggroRange * 1.15
+              : spec.aggroRange
+        let bestDist = searchRange
         for (const other of this.units) {
           if (other.factionId === unit.factionId || deadIds.has(other.id)) continue
           const d = Math.hypot(other.x - unit.x, other.y - unit.y)
@@ -299,18 +490,17 @@ export class GameEngine {
         unit.angle = Math.atan2(dy, dx)
 
         if (dist <= reach) {
-          // Attack!
           if (unit.cooldown <= 0) {
             unit.cooldown = spec.attackCooldown
             unit.attackAnim = 1.0
             this._performAttack(unit, enemy, deadIds)
           }
-        } else {
-          // Chase enemy unless we have a far direct move/camp order and enemy is outside close engagement
+        } else if (!unit.holdPosition) {
           const shouldChase =
             unit.orderType === 'attack' ||
+            unit.orderType === 'attack_move' ||
             !unit.hasOrder ||
-            dist < spec.aggroRange * 0.82
+            dist < spec.aggroRange * 0.85
           if (shouldChase) {
             moveX = (dx / dist) * spec.speed
             moveY = (dy / dist) * spec.speed
@@ -319,15 +509,17 @@ export class GameEngine {
         }
       }
 
-      // If not actively fighting or chasing, follow move/camp order
-      if (!moving && (!enemy || unit.orderType === 'move' || unit.orderType === 'camp')) {
-        if (unit.hasOrder && (!enemy || Math.hypot(enemy.x - unit.x, enemy.y - unit.y) > spec.attackRange + 32)) {
+      // Follow move / attack_move / camp orders when not locked in melee
+      if (!moving && !unit.holdPosition && unit.hasOrder) {
+        const engagedClose = enemy && Math.hypot(enemy.x - unit.x, enemy.y - unit.y) <= spec.attackRange + 34
+        if (!engagedClose) {
           const dx = unit.targetX - unit.x
           const dy = unit.targetY - unit.y
           const dist = Math.hypot(dx, dy)
-          if (dist > 10) {
-            moveX = (dx / dist) * spec.speed
-            moveY = (dy / dist) * spec.speed
+          if (dist > 12) {
+            const speedScale = unit.factionId === WILD_FACTION_ID ? 0.52 : 1.0
+            moveX = (dx / dist) * spec.speed * speedScale
+            moveY = (dy / dist) * spec.speed * speedScale
             unit.angle = Math.atan2(dy, dx)
             moving = true
           } else {
@@ -337,27 +529,27 @@ export class GameEngine {
         }
       }
 
-      // Soft separation so packs fan out organically
+      // Soft unit-to-unit separation
       let sepX = 0
       let sepY = 0
       for (const other of this.units) {
         if (other.id === unit.id || deadIds.has(other.id)) continue
         const otherSpec = UNIT_TYPES[other.type]
-        const minDist = spec.radius + otherSpec.radius + 5
+        const minDist = spec.radius + otherSpec.radius + 6
         const dx = unit.x - other.x
         const dy = unit.y - other.y
         const d = Math.hypot(dx, dy)
         if (d > 0.001 && d < minDist) {
-          const push = ((minDist - d) / minDist) * 125
+          const push = ((minDist - d) / minDist) * 145
           sepX += (dx / d) * push
           sepY += (dy / d) * push
         }
       }
 
-      unit.vx = moveX + sepX
-      unit.vy = moveY + sepY
-      unit.x = Math.max(20, Math.min(WORLD_WIDTH - 20, unit.x + unit.vx * dt))
-      unit.y = Math.max(20, Math.min(WORLD_HEIGHT - 20, unit.y + unit.vy * dt))
+      unit.vx = moveX + (unit.holdPosition ? sepX * 0.25 : sepX)
+      unit.vy = moveY + (unit.holdPosition ? sepY * 0.25 : sepY)
+      unit.x = Math.max(26, Math.min(WORLD_WIDTH - 26, unit.x + unit.vx * dt))
+      unit.y = Math.max(26, Math.min(WORLD_HEIGHT - 26, unit.y + unit.vy * dt))
 
       if (moving) {
         unit.animPhase += dt * (unit.type === 'raptor' ? 14 : 9)
@@ -368,7 +560,7 @@ export class GameEngine {
       this.units = this.units.filter((u) => !deadIds.has(u.id))
     }
 
-    // 5. Camp Capture Mechanic (4 seconds uncontested)
+    // 7. Camp Capture Mechanic (4 seconds uncontested — feral guards also block capture!)
     for (const camp of this.camps) {
       camp.pulse = Math.max(0, camp.pulse - dt * 1.4)
       const presentFactions = new Set()
@@ -384,28 +576,29 @@ export class GameEngine {
           camp.captureProgress = Math.max(0, camp.captureProgress - dt * 0.14)
           if (camp.captureProgress === 0) camp.capturingFactionId = null
         }
+        camp.hp = Math.min(camp.maxHp, camp.hp + dt * 25)
       } else if (presentFactions.size > 1) {
-        // Enemy units inside -> contested, capture pauses
         camp.contested = true
       } else {
         camp.contested = false
         const [fId] = presentFactions
-        if (camp.ownerId === fId) {
-          // Owner inside clears any residual enemy capture progress
+        if (fId === WILD_FACTION_ID) {
+          camp.hp = Math.min(camp.maxHp, camp.hp + dt * 25)
+        } else if (camp.ownerId === fId) {
           if (camp.captureProgress > 0) {
             camp.captureProgress = Math.max(0, camp.captureProgress - dt * 0.65)
             if (camp.captureProgress === 0) camp.capturingFactionId = null
           }
+          camp.hp = Math.min(camp.maxHp, camp.hp + dt * 45)
         } else {
           if (camp.capturingFactionId && camp.capturingFactionId !== fId && camp.captureProgress > 0) {
-            // Drain previous rival's partial progress first
             camp.captureProgress = Math.max(0, camp.captureProgress - dt / (CAMP_CAPTURE_TIME * 0.5))
-            if (camp.captureProgress === 0) {
-              camp.capturingFactionId = fId
-            }
+            if (camp.captureProgress === 0) camp.capturingFactionId = fId
           } else {
             camp.capturingFactionId = fId
             camp.captureProgress = Math.min(1, camp.captureProgress + dt / CAMP_CAPTURE_TIME)
+            // Reflect capture siege visually in camp HP bar
+            camp.hp = Math.max(20, Math.round(camp.maxHp * (1 - camp.captureProgress * 0.85)))
             if (camp.captureProgress >= 1) {
               this._completeCampCapture(camp, fId)
             }
@@ -414,8 +607,8 @@ export class GameEngine {
       }
     }
 
-    // 6. Check 80% Camp Domination Win Condition (15-second countdown)
-    const requiredCamps = Math.ceil(this.camps.length * DOMINATION_THRESHOLD) // 8 of 10
+    // 8. 80% Camp Domination Win Condition (15-second countdown)
+    const requiredCamps = Math.ceil(this.camps.length * DOMINATION_THRESHOLD)
     let leaderId = null
     for (const faction of this.factions) {
       const owned = this.camps.filter((c) => c.ownerId === faction.id).length
@@ -448,7 +641,7 @@ export class GameEngine {
       this.lastAlarmWholeSecond = null
     }
 
-    // Fallback: if only 1 faction has any camps or units remaining, declare victory
+    // Elimination fallback
     if (this.isAuthority && !this.matchOver) {
       const alive = this.factions.filter((f) => {
         const hasCamp = this.camps.some((c) => c.ownerId === f.id)
@@ -463,36 +656,35 @@ export class GameEngine {
 
   _performAttack(attacker, target, deadIds) {
     const spec = UNIT_TYPES[attacker.type]
+    const targetSpec = UNIT_TYPES[target.type]
     const attackerFaction = this.getFaction(attacker.factionId)
-    let dmg = spec.damage
+    let dmg = Math.max(4, spec.damage - (targetSpec?.armor || 0))
     if (target.shielded) {
       dmg *= 1 - UNIT_TYPES.trike.raptorDamageReduction
     }
 
     this._applyDamage(attacker, target, dmg, deadIds)
 
-    // Bite visual effect
     this.effects.push({
       type: 'bite',
       x: (attacker.x + target.x) * 0.5,
       y: (attacker.y + target.y) * 0.5,
       angle: attacker.angle,
-      color: attackerFaction?.color || '#ffffff',
-      scale: attacker.type === 'trex' ? 1.55 : attacker.type === 'trike' ? 1.1 : 0.8,
+      color: attackerFaction?.color || '#dc2626',
+      scale: attacker.type === 'trex' ? 1.65 : attacker.type === 'trike' ? 1.15 : 0.85,
       age: 0,
       duration: 0.28,
     })
 
-    // T-Rex Area Stomp splash damage
     if (attacker.type === 'trex') {
       this.effects.push({
         type: 'stomp',
         x: attacker.x,
         y: attacker.y,
-        color: attackerFaction?.color || '#ffb703',
+        color: '#a87d43',
         maxRadius: spec.stompRadius,
         age: 0,
-        duration: 0.42,
+        duration: 0.44,
       })
       for (const other of this.units) {
         if (
@@ -519,14 +711,18 @@ export class GameEngine {
     if (target.hp <= 0 && !deadIds.has(target.id)) {
       deadIds.add(target.id)
       const atkFaction = this.getFaction(attacker.factionId)
-      if (atkFaction) atkFaction.kills += 1
+      if (atkFaction && attacker.factionId !== WILD_FACTION_ID) {
+        atkFaction.kills += 1
+        // Hunting bonus meat when defeating feral guards or enemy dinos
+        atkFaction.meat += target.factionId === WILD_FACTION_ID ? 15 : 8
+      }
       const targetFaction = this.getFaction(target.factionId)
       this.effects.push({
         type: 'death',
         x: target.x,
         y: target.y,
-        color: targetFaction?.color || '#ffffff',
-        radius: UNIT_TYPES[target.type].radius * 1.8,
+        color: targetFaction?.color || '#785e3c',
+        radius: UNIT_TYPES[target.type].radius * 1.9,
         age: 0,
         duration: 0.45,
       })
@@ -538,19 +734,23 @@ export class GameEngine {
     camp.capturingFactionId = null
     camp.captureProgress = 0
     camp.contested = false
+    camp.hp = camp.maxHp
+    camp.queue = []
+    camp.rallyX = null
+    camp.rallyY = null
     camp.pulse = 1.0
 
     const faction = this.getFaction(newOwnerId)
-    if (faction) faction.campsCaptured += 1
+    if (faction && newOwnerId !== WILD_FACTION_ID) faction.campsCaptured += 1
 
     this.effects.push({
       type: 'capture',
       x: camp.x,
       y: camp.y,
-      color: faction?.color || '#00f5ff',
+      color: faction?.color || '#d97706',
       maxRadius: CAMP_CAPTURE_RADIUS * 1.35,
       age: 0,
-      duration: 0.75,
+      duration: 0.78,
     })
 
     this.callbacks.onCampCaptured?.(camp.id, newOwnerId)
@@ -564,7 +764,18 @@ export class GameEngine {
     this.callbacks.onMatchEnd?.(winnerFactionId, reason)
   }
 
-  // Export compact authoritative state snapshot for Supabase Realtime Broadcast
+  computeScore(faction) {
+    const owned = this.camps.filter((c) => c.ownerId === faction.id).length
+    const units = this.units.filter((u) => u.factionId === faction.id).length
+    return (
+      owned * 250 +
+      faction.campsCaptured * 120 +
+      faction.kills * 45 +
+      units * 35 +
+      Math.floor((faction.amber + faction.meat) * 0.35)
+    )
+  }
+
   exportSnapshot() {
     return {
       t: Number(this.time.toFixed(2)),
@@ -577,6 +788,7 @@ export class GameEngine {
       factions: this.factions.map((f) => ({
         id: f.id,
         a: Math.round(f.amber * 10) / 10,
+        m: Math.round(f.meat * 10) / 10,
         cc: f.campsCaptured,
         ds: f.dinosSpawned,
         k: f.kills,
@@ -584,9 +796,13 @@ export class GameEngine {
       camps: this.camps.map((c) => ({
         id: c.id,
         o: c.ownerId,
+        hp: Math.round(c.hp),
         cf: c.capturingFactionId,
         cp: Math.round(c.captureProgress * 1000) / 1000,
         ct: c.contested ? 1 : 0,
+        q: c.queue.map((item) => [item.type, Math.round(item.remaining * 10) / 10, item.total]),
+        rx: c.rallyX !== null ? Math.round(c.rallyX) : null,
+        ry: c.rallyY !== null ? Math.round(c.rallyY) : null,
       })),
       units: this.units.map((u) => [
         u.id,
@@ -598,6 +814,7 @@ export class GameEngine {
         Math.round(u.hp),
         u.hasOrder ? 1 : 0,
         u.orderType,
+        u.holdPosition ? 1 : 0,
         Math.round(u.targetX),
         Math.round(u.targetY),
         u.targetUnitId,
@@ -606,7 +823,6 @@ export class GameEngine {
     }
   }
 
-  // Apply authoritative state snapshot on guest multiplayer clients
   applySnapshot(snap) {
     if (!snap) return
     this.time = snap.t
@@ -623,6 +839,7 @@ export class GameEngine {
       const f = this.getFaction(sf.id)
       if (f) {
         f.amber = sf.a
+        f.meat = sf.m ?? f.meat
         f.campsCaptured = sf.cc
         f.dinosSpawned = sf.ds
         f.kills = sf.k
@@ -634,9 +851,13 @@ export class GameEngine {
       if (c) {
         const prevOwner = c.ownerId
         c.ownerId = sc.o
+        c.hp = sc.hp ?? c.maxHp
         c.capturingFactionId = sc.cf
         c.captureProgress = sc.cp
         c.contested = Boolean(sc.ct)
+        c.queue = (sc.q || []).map(([type, remaining, total]) => ({ type, remaining, total }))
+        c.rallyX = sc.rx ?? null
+        c.rallyY = sc.ry ?? null
         if (prevOwner !== sc.o && sc.o) {
           c.pulse = 1.0
           const f = this.getFaction(sc.o)
@@ -644,10 +865,10 @@ export class GameEngine {
             type: 'capture',
             x: c.x,
             y: c.y,
-            color: f?.color || '#00f5ff',
+            color: f?.color || '#d97706',
             maxRadius: CAMP_CAPTURE_RADIUS * 1.35,
             age: 0,
-            duration: 0.75,
+            duration: 0.78,
           })
           this.callbacks.onCampCaptured?.(c.id, sc.o)
         }
@@ -657,14 +878,13 @@ export class GameEngine {
     const existing = new Map(this.units.map((u) => [u.id, u]))
     const nextUnits = []
     for (const row of snap.units) {
-      const [id, factionId, type, x, y, angle, hp, hasOrder, orderType, tx, ty, tuid, tcid] = row
+      const [id, factionId, type, x, y, angle, hp, hasOrder, orderType, hold, tx, ty, tuid, tcid] = row
       const spec = UNIT_TYPES[type]
       if (!spec) continue
       const prev = existing.get(id)
       if (prev) {
-        // Smooth blend on small drift, snap on large delta
         const drift = Math.hypot(x - prev.x, y - prev.y)
-        if (drift > 65) {
+        if (drift > 75) {
           prev.x = x
           prev.y = y
         } else {
@@ -676,6 +896,7 @@ export class GameEngine {
         prev.hp = hp
         prev.hasOrder = Boolean(hasOrder)
         prev.orderType = orderType
+        prev.holdPosition = Boolean(hold)
         prev.targetX = tx
         prev.targetY = ty
         prev.targetUnitId = tuid
@@ -696,6 +917,7 @@ export class GameEngine {
           cooldown: 0,
           hasOrder: Boolean(hasOrder),
           orderType,
+          holdPosition: Boolean(hold),
           targetX: tx,
           targetY: ty,
           targetUnitId: tuid,
@@ -704,6 +926,10 @@ export class GameEngine {
           hitFlash: 0,
           shielded: false,
           animPhase: Math.random() * Math.PI * 2,
+          homeCampId: null,
+          homeX: x,
+          homeY: y,
+          patrolTimer: 0,
         })
       }
     }
@@ -715,19 +941,26 @@ export class GameEngine {
     const factionStats = this.factions.map((f) => {
       const campsOwned = this.camps.filter((c) => c.ownerId === f.id).length
       const unitCount = this.units.filter((u) => u.factionId === f.id).length
+      const inc = this.getFactionIncome(f.id)
       return {
         id: f.id,
         name: f.name,
         color: f.color,
         isBot: f.isBot,
         amber: Math.floor(f.amber),
-        income: this.getFactionIncome(f.id),
+        meat: Math.floor(f.meat),
+        amberIncome: inc.amber,
+        meatIncome: inc.meat,
+        supplyUsed: this.getFactionSupplyUsed(f.id),
+        supplyCap: this.getFactionSupplyCap(f.id),
+        epoch: getEpochForCamps(campsOwned),
         campsOwned,
         campPercent: Math.round((campsOwned / totalCamps) * 100),
         unitCount,
         campsCaptured: f.campsCaptured,
         dinosSpawned: f.dinosSpawned,
         kills: f.kills,
+        score: this.computeScore(f),
       }
     })
 

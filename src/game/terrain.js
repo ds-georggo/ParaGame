@@ -1,4 +1,4 @@
-import { CAMP_LAYOUT, WORLD_HEIGHT, WORLD_WIDTH } from './constants'
+import { CAMP_LAYOUT, WORLD_HEIGHT, WORLD_WIDTH } from './constants.js'
 
 function mulberry32(seed) {
   let a = seed >>> 0
@@ -11,7 +11,7 @@ function mulberry32(seed) {
   }
 }
 
-// Procedural prehistoric dark jungle & volcanic terrain baked once onto an offscreen canvas
+// Sunlit Age of Empires II-style prehistoric daylight terrain baked onto an offscreen canvas
 export function createTerrainCanvas(seed = 1337) {
   const canvas = document.createElement('canvas')
   canvas.width = WORLD_WIDTH
@@ -19,34 +19,40 @@ export function createTerrainCanvas(seed = 1337) {
   const ctx = canvas.getContext('2d')
   const rand = mulberry32(seed)
 
-  // Base prehistoric obsidian-jungle floor gradient
+  // 1. Warm sunlit olive-green prehistoric meadow base
   const bg = ctx.createRadialGradient(
-    WORLD_WIDTH * 0.5,
-    WORLD_HEIGHT * 0.5,
-    120,
+    WORLD_WIDTH * 0.48,
+    WORLD_HEIGHT * 0.45,
+    180,
     WORLD_WIDTH * 0.5,
     WORLD_HEIGHT * 0.5,
     WORLD_WIDTH * 0.72,
   )
-  bg.addColorStop(0, '#18241d')
-  bg.addColorStop(0.55, '#111a16')
-  bg.addColorStop(1, '#0b0e11')
+  bg.addColorStop(0, '#78944f')
+  bg.addColorStop(0.55, '#647f42')
+  bg.addColorStop(1, '#4f6835')
   ctx.fillStyle = bg
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT)
 
-  // Biome patches: mossy jungle clearings & dark basalt plates
-  for (let i = 0; i < 48; i++) {
+  // 2. Layered organic grassland, dry savanna & mossy patches
+  for (let i = 0; i < 115; i++) {
     const x = rand() * WORLD_WIDTH
     const y = rand() * WORLD_HEIGHT
-    const r = 70 + rand() * 170
-    const isVolcanic = rand() < 0.36
-    const grad = ctx.createRadialGradient(x, y, 8, x, y, r)
-    if (isVolcanic) {
-      grad.addColorStop(0, 'rgba(38, 22, 24, 0.42)')
-      grad.addColorStop(1, 'rgba(38, 22, 24, 0)')
+    const r = 90 + rand() * 230
+    const roll = rand()
+    const grad = ctx.createRadialGradient(x, y, 12, x, y, r)
+    if (roll < 0.42) {
+      // Sun-kissed golden-olive grass
+      grad.addColorStop(0, 'rgba(154, 174, 92, 0.42)')
+      grad.addColorStop(1, 'rgba(154, 174, 92, 0)')
+    } else if (roll < 0.74) {
+      // Rich deep forest moss
+      grad.addColorStop(0, 'rgba(62, 92, 42, 0.38)')
+      grad.addColorStop(1, 'rgba(62, 92, 42, 0)')
     } else {
-      grad.addColorStop(0, 'rgba(22, 54, 38, 0.36)')
-      grad.addColorStop(1, 'rgba(22, 54, 38, 0)')
+      // Warm earthy soil clearing
+      grad.addColorStop(0, 'rgba(148, 122, 76, 0.34)')
+      grad.addColorStop(1, 'rgba(148, 122, 76, 0)')
     }
     ctx.fillStyle = grad
     ctx.beginPath()
@@ -54,23 +60,64 @@ export function createTerrainCanvas(seed = 1337) {
     ctx.fill()
   }
 
-  // Subtle tactical prehistoric grid / contour lines
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.028)'
-  ctx.lineWidth = 1
-  for (let x = 80; x < WORLD_WIDTH; x += 80) {
-    ctx.beginPath()
-    ctx.moveTo(x, 0)
-    ctx.lineTo(x, WORLD_HEIGHT)
-    ctx.stroke()
-  }
-  for (let y = 80; y < WORLD_HEIGHT; y += 80) {
-    ctx.beginPath()
-    ctx.moveTo(0, y)
-    ctx.lineTo(WORLD_WIDTH, y)
-    ctx.stroke()
+  // 3. Fine grass grain / meadow stippling for crisp daylight texture
+  for (let i = 0; i < 950; i++) {
+    const x = rand() * WORLD_WIDTH
+    const y = rand() * WORLD_HEIGHT
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(195, 210, 125, 0.14)' : 'rgba(38, 56, 24, 0.14)'
+    ctx.fillRect(x, y, 3 + rand() * 5, 2 + rand() * 3)
   }
 
-  // Ancient dirt/ash trails connecting neighboring camps
+  // 4. Warm prehistoric watering holes, rivers & mud flats (kept outside nests)
+  const ponds = [
+    { x: 1400, y: 1000, rx: 145, ry: 78, rot: -0.22 },
+    { x: 960, y: 470, rx: 105, ry: 58, rot: 0.35 },
+    { x: 1840, y: 1520, rx: 112, ry: 60, rot: -0.4 },
+    { x: 930, y: 1510, rx: 98, ry: 54, rot: 0.2 },
+    { x: 1860, y: 485, rx: 92, ry: 50, rot: -0.3 },
+    { x: 255, y: 1000, rx: 85, ry: 120, rot: 0.08 },
+    { x: 2545, y: 1000, rx: 85, ry: 120, rot: -0.08 },
+  ]
+  for (const p of ponds) {
+    ctx.save()
+    ctx.translate(p.x, p.y)
+    ctx.rotate(p.rot)
+
+    // Muddy bank
+    ctx.fillStyle = 'rgba(128, 102, 64, 0.72)'
+    ctx.beginPath()
+    ctx.ellipse(0, 0, p.rx + 18, p.ry + 16, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Warm sandy shore
+    ctx.fillStyle = '#bda26e'
+    ctx.beginPath()
+    ctx.ellipse(0, 0, p.rx + 7, p.ry + 6, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Sunlit shallow turquoise-olive water
+    const water = ctx.createRadialGradient(-p.rx * 0.2, -p.ry * 0.2, 8, 0, 0, p.rx)
+    water.addColorStop(0, '#5ea8a2')
+    water.addColorStop(0.6, '#3e807d')
+    water.addColorStop(1, '#2d5f60')
+    ctx.fillStyle = water
+    ctx.beginPath()
+    ctx.ellipse(0, 0, p.rx, p.ry, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Sun glints / water ripples
+    ctx.strokeStyle = 'rgba(235, 250, 240, 0.28)'
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.ellipse(-p.rx * 0.18, -p.ry * 0.14, p.rx * 0.45, p.ry * 0.34, 0, 0.2, 1.9)
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.ellipse(p.rx * 0.12, p.ry * 0.16, p.rx * 0.32, p.ry * 0.2, 0, 3.4, 5.1)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  // 5. Earthy beaten dirt paths linking the 10 nests
   const trails = [
     [0, 4], [4, 1], [0, 6], [6, 2], [2, 5], [5, 3], [3, 7], [7, 1],
     [6, 8], [8, 4], [8, 9], [9, 5], [9, 7], [6, 9], [8, 7],
@@ -80,19 +127,29 @@ export function createTerrainCanvas(seed = 1337) {
   for (const [aIdx, bIdx] of trails) {
     const a = CAMP_LAYOUT[aIdx]
     const b = CAMP_LAYOUT[bIdx]
-    const mx = (a.x + b.x) / 2 + (rand() - 0.5) * 44
-    const my = (a.y + b.y) / 2 + (rand() - 0.5) * 44
+    const mx = (a.x + b.x) / 2 + (rand() - 0.5) * 90
+    const my = (a.y + b.y) / 2 + (rand() - 0.5) * 90
 
-    ctx.strokeStyle = 'rgba(92, 74, 52, 0.22)'
-    ctx.lineWidth = 22
+    // Soft earthy border
+    ctx.strokeStyle = 'rgba(116, 92, 56, 0.45)'
+    ctx.lineWidth = 42
     ctx.beginPath()
     ctx.moveTo(a.x, a.y)
     ctx.quadraticCurveTo(mx, my, b.x, b.y)
     ctx.stroke()
 
-    ctx.strokeStyle = 'rgba(255, 180, 90, 0.05)'
-    ctx.setLineDash([8, 14])
-    ctx.lineWidth = 2
+    // Sunlit sandy trail core
+    ctx.strokeStyle = 'rgba(184, 156, 108, 0.52)'
+    ctx.lineWidth = 24
+    ctx.beginPath()
+    ctx.moveTo(a.x, a.y)
+    ctx.quadraticCurveTo(mx, my, b.x, b.y)
+    ctx.stroke()
+
+    // Worn footpath center dashes
+    ctx.strokeStyle = 'rgba(216, 192, 144, 0.35)'
+    ctx.setLineDash([12, 18])
+    ctx.lineWidth = 6
     ctx.beginPath()
     ctx.moveTo(a.x, a.y)
     ctx.quadraticCurveTo(mx, my, b.x, b.y)
@@ -101,132 +158,147 @@ export function createTerrainCanvas(seed = 1337) {
   }
   ctx.restore()
 
-  // Volcanic lava fissures near edges & central caldera
-  const fissures = [
-    [{ x: 760, y: 480 }, { x: 800, y: 505 }, { x: 845, y: 515 }],
-    [{ x: 520, y: 80 }, { x: 560, y: 112 }, { x: 605, y: 95 }],
-    [{ x: 1020, y: 905 }, { x: 1065, y: 880 }, { x: 1110, y: 915 }],
-    [{ x: 85, y: 440 }, { x: 120, y: 490 }, { x: 96, y: 550 }],
-    [{ x: 1510, y: 455 }, { x: 1475, y: 510 }, { x: 1515, y: 565 }],
-    [{ x: 560, y: 740 }, { x: 590, y: 770 }, { x: 635, y: 760 }],
-    [{ x: 995, y: 265 }, { x: 1035, y: 295 }, { x: 1070, y: 270 }],
-  ]
-  for (const pts of fissures) {
-    ctx.save()
-    ctx.lineCap = 'round'
-    ctx.lineJoin = 'round'
-    ctx.shadowColor = '#ff4d00'
-    ctx.shadowBlur = 18
-    ctx.strokeStyle = 'rgba(255, 72, 0, 0.45)'
-    ctx.lineWidth = 9
+  // Warm cleared earthen circles beneath every camp nest
+  for (const camp of CAMP_LAYOUT) {
+    const g = ctx.createRadialGradient(camp.x, camp.y, 18, camp.x, camp.y, 128)
+    g.addColorStop(0, 'rgba(164, 134, 86, 0.75)')
+    g.addColorStop(0.6, 'rgba(138, 114, 72, 0.35)')
+    g.addColorStop(1, 'rgba(138, 114, 72, 0)')
+    ctx.fillStyle = g
     ctx.beginPath()
-    pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
-    ctx.stroke()
-
-    ctx.shadowBlur = 0
-    ctx.strokeStyle = 'rgba(255, 195, 70, 0.75)'
-    ctx.lineWidth = 2.5
-    ctx.stroke()
-    ctx.restore()
+    ctx.arc(camp.x, camp.y, 128, 0, Math.PI * 2)
+    ctx.fill()
   }
 
-  const isNearCamp = (x, y, margin = 108) =>
-    CAMP_LAYOUT.some((c) => Math.hypot(c.x - x, c.y - y) < margin)
+  const isNearCampOrPond = (x, y, margin = 155) => {
+    if (CAMP_LAYOUT.some((c) => Math.hypot(c.x - x, c.y - y) < margin)) return true
+    if (ponds.some((p) => Math.hypot(p.x - x, p.y - y) < Math.max(p.rx, p.ry) + 36)) return true
+    return false
+  }
 
-  // Basalt rock clusters
-  for (let i = 0; i < 65; i++) {
-    const x = 35 + rand() * (WORLD_WIDTH - 70)
-    const y = 35 + rand() * (WORLD_HEIGHT - 70)
-    if (isNearCamp(x, y, 115)) continue
-    const size = 8 + rand() * 14
+  // 6. Sunlit limestone & mossy stone outcrops with directional shadows
+  for (let i = 0; i < 95; i++) {
+    const x = 55 + rand() * (WORLD_WIDTH - 110)
+    const y = 55 + rand() * (WORLD_HEIGHT - 110)
+    if (isNearCampOrPond(x, y, 165)) continue
+    const size = 12 + rand() * 20
+    const rot = rand() * Math.PI * 2
+
     ctx.save()
     ctx.translate(x, y)
-    ctx.rotate(rand() * Math.PI * 2)
-    ctx.fillStyle = rand() > 0.4 ? '#20262b' : '#2a2224'
+
+    // Cast ground shadow (sun top-left -> shadow bottom-right)
+    ctx.fillStyle = 'rgba(26, 36, 18, 0.34)'
     ctx.beginPath()
-    ctx.moveTo(-size, -size * 0.4)
-    ctx.lineTo(-size * 0.2, -size * 0.9)
-    ctx.lineTo(size * 0.9, -size * 0.3)
-    ctx.lineTo(size * 0.6, size * 0.8)
-    ctx.lineTo(-size * 0.7, size * 0.6)
+    ctx.ellipse(6, 7, size * 1.05, size * 0.72, rot, 0, Math.PI * 2)
+    ctx.fill()
+
+    ctx.rotate(rot)
+    // Stone base
+    ctx.fillStyle = rand() > 0.4 ? '#8a8679' : '#7b786c'
+    ctx.beginPath()
+    ctx.moveTo(-size, -size * 0.35)
+    ctx.lineTo(-size * 0.25, -size * 0.92)
+    ctx.lineTo(size * 0.88, -size * 0.28)
+    ctx.lineTo(size * 0.62, size * 0.78)
+    ctx.lineTo(-size * 0.72, size * 0.62)
     ctx.closePath()
     ctx.fill()
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)'
-    ctx.lineWidth = 1
+
+    // Sunlit top facet
+    ctx.fillStyle = 'rgba(222, 216, 198, 0.42)'
+    ctx.beginPath()
+    ctx.moveTo(-size * 0.78, -size * 0.28)
+    ctx.lineTo(-size * 0.2, -size * 0.75)
+    ctx.lineTo(size * 0.45, -size * 0.2)
+    ctx.lineTo(-size * 0.2, size * 0.05)
+    ctx.closePath()
+    ctx.fill()
+
+    ctx.strokeStyle = 'rgba(54, 52, 42, 0.45)'
+    ctx.lineWidth = 1.4
     ctx.stroke()
     ctx.restore()
   }
 
-  // Stylized prehistoric jungle ferns & palms (kept clear of camp rings)
-  for (let i = 0; i < 95; i++) {
-    const x = 28 + rand() * (WORLD_WIDTH - 56)
-    const y = 28 + rand() * (WORLD_HEIGHT - 56)
-    if (isNearCamp(x, y, 108)) continue
-    const fronds = 5 + Math.floor(rand() * 4)
-    const radius = 12 + rand() * 16
-    const hueShift = rand() * 18
+  // 7. Lush sunlit prehistoric fern & palm clusters (dense groves near borders & scattered copses)
+  for (let i = 0; i < 210; i++) {
+    const x = 35 + rand() * (WORLD_WIDTH - 70)
+    const y = 35 + rand() * (WORLD_HEIGHT - 70)
+    if (isNearCampOrPond(x, y, 155)) continue
+    const fronds = 6 + Math.floor(rand() * 4)
+    const radius = 16 + rand() * 24
+    const isPalm = rand() < 0.38
+
     ctx.save()
     ctx.translate(x, y)
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.32)'
+
+    // Cast shadow
+    ctx.fillStyle = 'rgba(24, 36, 16, 0.32)'
     ctx.beginPath()
-    ctx.arc(3, 4, radius * 0.7, 0, Math.PI * 2)
+    ctx.arc(7, 8, radius * 0.82, 0, Math.PI * 2)
     ctx.fill()
+
     for (let f = 0; f < fronds; f++) {
-      const ang = (f / fronds) * Math.PI * 2 + rand() * 0.35
+      const ang = (f / fronds) * Math.PI * 2 + rand() * 0.25
       ctx.save()
       ctx.rotate(ang)
-      ctx.fillStyle = `hsl(${136 + hueShift}, 38%, ${16 + rand() * 8}%)`
+      ctx.fillStyle = isPalm
+        ? `hsl(${96 + rand() * 20}, 44%, ${26 + rand() * 11}%)`
+        : `hsl(${108 + rand() * 22}, 40%, ${28 + rand() * 10}%)`
       ctx.beginPath()
-      ctx.ellipse(radius * 0.55, 0, radius * 0.55, radius * 0.19, 0, 0, Math.PI * 2)
+      ctx.ellipse(radius * 0.56, 0, radius * 0.56, radius * (isPalm ? 0.22 : 0.28), 0, 0, Math.PI * 2)
       ctx.fill()
+
+      // Sunlit leaf midrib highlight
+      ctx.strokeStyle = 'rgba(182, 212, 114, 0.42)'
+      ctx.lineWidth = 1.2
+      ctx.beginPath()
+      ctx.moveTo(2, 0)
+      ctx.lineTo(radius * 0.9, 0)
+      ctx.stroke()
       ctx.restore()
     }
-    ctx.fillStyle = '#2d5c3b'
+
+    // Center crown
+    ctx.fillStyle = isPalm ? '#6b4f2b' : '#4a6b28'
     ctx.beginPath()
-    ctx.arc(0, 0, 2.5, 0, Math.PI * 2)
+    ctx.arc(0, 0, isPalm ? 4.2 : 3, 0, Math.PI * 2)
     ctx.fill()
     ctx.restore()
   }
 
-  // Subtle ancient ribcage fossils for prehistoric flavor
+  // 8. Sun-bleached ancient dino bones / fossils in clearings
   const fossils = [
-    { x: 560, y: 295, rot: 0.4 },
-    { x: 1055, y: 715, rot: -0.5 },
-    { x: 315, y: 690, rot: 1.1 },
-    { x: 1290, y: 310, rot: -1.2 },
+    { x: 1030, y: 1120, rot: 0.4 },
+    { x: 1790, y: 820, rot: -0.5 },
+    { x: 640, y: 1450, rot: 1.0 },
+    { x: 2180, y: 540, rot: -1.1 },
   ]
   for (const f of fossils) {
     ctx.save()
     ctx.translate(f.x, f.y)
     ctx.rotate(f.rot)
-    ctx.strokeStyle = 'rgba(210, 200, 175, 0.14)'
-    ctx.lineWidth = 2.4
+    ctx.strokeStyle = 'rgba(235, 224, 198, 0.55)'
+    ctx.lineWidth = 3.2
     ctx.beginPath()
-    ctx.moveTo(-26, 0)
-    ctx.lineTo(26, 0)
+    ctx.moveTo(-34, 0)
+    ctx.lineTo(34, 0)
     ctx.stroke()
-    for (let rx = -18; rx <= 18; rx += 9) {
+    for (let rx = -24; rx <= 24; rx += 11) {
       ctx.beginPath()
-      ctx.moveTo(rx, -11)
-      ctx.quadraticCurveTo(rx + 4, 0, rx, 11)
+      ctx.moveTo(rx, -14)
+      ctx.quadraticCurveTo(rx + 5, 0, rx, 14)
       ctx.stroke()
     }
     ctx.restore()
   }
 
-  // Soft vignette around world border
-  const border = ctx.createRadialGradient(
-    WORLD_WIDTH * 0.5,
-    WORLD_HEIGHT * 0.5,
-    WORLD_HEIGHT * 0.42,
-    WORLD_WIDTH * 0.5,
-    WORLD_HEIGHT * 0.5,
-    WORLD_WIDTH * 0.62,
-  )
-  border.addColorStop(0, 'rgba(0,0,0,0)')
-  border.addColorStop(1, 'rgba(0,0,0,0.48)')
-  ctx.fillStyle = border
-  ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT)
+  // Warm parchment-edge vignette around world borders
+  ctx.strokeStyle = 'rgba(66, 52, 30, 0.55)'
+  ctx.lineWidth = 14
+  ctx.strokeRect(7, 7, WORLD_WIDTH - 14, WORLD_HEIGHT - 14)
 
   return canvas
 }
+
