@@ -13,7 +13,8 @@ import {
 } from '../game/constants'
 import { GameEngine } from '../game/engine'
 import { FogOfWar } from '../game/fog'
-import { clampCamera, renderGame, renderMinimap, screenToWorld } from '../game/renderer'
+import { clampCamera, renderMinimap } from '../game/renderer'
+import { Renderer3D } from '../game/renderer3d'
 import { createTerrainCanvas } from '../game/terrain'
 import { createRoomChannel, supabase } from '../lib/supabase'
 import { DinoIcon } from './DinoIcons'
@@ -58,6 +59,7 @@ function formatTime(sec) {
 export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) {
   const canvasRef = useRef(null)
   const miniRef = useRef(null)
+  const renderer3dRef = useRef(null)
   const engineRef = useRef(null)
   const fogRef = useRef(null)
   const channelRef = useRef(null)
@@ -72,6 +74,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
   const selectedBuildingRef = useRef(null)
   const prodCampRef = useRef(null)
   const dragBoxRef = useRef({ active: false, startX: 0, startY: 0, endX: 0, endY: 0 })
+  const dragElRef = useRef(null)
   const hoverCampRef = useRef(null)
   const modeRef = useRef(null)
   const ghostRef = useRef(null)
@@ -171,10 +174,17 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     selectedCampRef.current = null
     selectedBuildingRef.current = null
     if (startCamp) {
-      // Center camera directly on the player's starting Great Nest inside the playable viewport
-      cameraRef.current = { x: startCamp.x, y: startCamp.y, zoom: 0.9 }
+      // Center 3D AoE4 camera directly on the player's starting Great Nest
+      cameraRef.current = { x: startCamp.x, y: startCamp.y, zoom: 0.92 }
     }
+    fog.update(engine, localId)
     setHud(engine.getHudState())
+
+    // Mount true Three.js 3D WebGL renderer
+    const r3d = canvasRef.current
+      ? new Renderer3D(canvasRef.current, terrainCanvas, fog, engine)
+      : null
+    renderer3dRef.current = r3d
 
     let cancelled = false
     let channel = null
@@ -238,16 +248,9 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       }
 
       const canvas = canvasRef.current
-      if (canvas) {
-        const dpr = window.devicePixelRatio || 1
+      if (canvas && r3d) {
         const cssW = canvas.clientWidth
         const cssH = canvas.clientHeight
-        const targetW = Math.floor(cssW * dpr)
-        const targetH = Math.floor(cssH * dpr)
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW
-          canvas.height = targetH
-        }
 
         // Smooth velocity-damped camera panning: WASD + Arrow keys + screen-edge scrolling
         const cam = cameraRef.current
@@ -279,32 +282,42 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
         cam.y += vel.y * dt
         clampCamera(cam, cssW, cssH)
 
-        if (frameCount % 2 === 0) fog.update(engine, localId)
+        const fogUpdated = frameCount % 2 === 0
+        if (fogUpdated) fog.update(engine, localId)
 
-        const ctx = canvas.getContext('2d')
-        ctx.save()
-        ctx.scale(dpr, dpr)
-        renderGame({
-          ctx,
+        r3d.syncAndRender({
           width: cssW,
           height: cssH,
           camera: cam,
-          terrainCanvas,
           fog,
           engine,
           selectedUnitIds: selectedIdsRef.current,
           previewUnitIds: previewIdsRef.current,
           selectedCampId: selectedCampRef.current,
           selectedBuildingId: selectedBuildingRef.current,
-          dragBox: dragBoxRef.current,
-          hoverCampId: hoverCampRef.current,
           buildGhost: ghostRef.current,
+          fogUpdated,
         })
-        ctx.restore()
+
+        // Sync 2D drag-selection overlay div cleanly over WebGL canvas
+        const dragEl = dragElRef.current
+        if (dragEl) {
+          const box = dragBoxRef.current
+          if (box.active && Math.hypot(box.endX - box.startX, box.endY - box.startY) >= 6) {
+            dragEl.style.display = 'block'
+            dragEl.style.left = `${Math.min(box.startX, box.endX)}px`
+            dragEl.style.top = `${Math.min(box.startY, box.endY)}px`
+            dragEl.style.width = `${Math.abs(box.endX - box.startX)}px`
+            dragEl.style.height = `${Math.abs(box.endY - box.startY)}px`
+          } else {
+            dragEl.style.display = 'none'
+          }
+        }
 
         const mini = miniRef.current
         if (mini) {
           const mctx = mini.getContext('2d')
+          const quad = r3d.getVisibleGroundQuad(cssW, cssH)
           renderMinimap({
             ctx: mctx,
             width: MINI_W,
@@ -315,6 +328,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
             camera: cam,
             viewW: cssW,
             viewH: cssH,
+            quad,
           })
         }
       }
@@ -340,6 +354,8 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     return () => {
       cancelled = true
       cancelAnimationFrame(rafId)
+      r3d?.dispose()
+      if (renderer3dRef.current === r3d) renderer3dRef.current = null
       if (supabase && channel) supabase.removeChannel(channel)
       if (channelRef.current === channel) channelRef.current = null
     }
@@ -534,7 +550,28 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
   const toWorld = (pt) => {
     const canvas = canvasRef.current
-    return screenToWorld(pt.x, pt.y, cameraRef.current, canvas.clientWidth, canvas.clientHeight)
+    const r3d = renderer3dRef.current
+    if (!canvas || !r3d) return { x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2 }
+    return r3d.screenToWorld(pt.x, pt.y, canvas.clientWidth, canvas.clientHeight)
+  }
+
+  const getUnitsInScreenRect = (x1, y1, x2, y2) => {
+    const engine = engineRef.current
+    const r3d = renderer3dRef.current
+    const canvas = canvasRef.current
+    if (!engine || !r3d || !canvas) return []
+    const w = canvas.clientWidth
+    const h = canvas.clientHeight
+    const ids = []
+    for (const u of engine.units) {
+      if (u.factionId !== localId) continue
+      const yH = u.type === 'pteranodon' ? 55 : 12
+      const sp = r3d.worldToScreen(u.x, u.y, yH, w, h)
+      if (sp.inFront && sp.x >= x1 && sp.x <= x2 && sp.y >= y1 && sp.y <= y2) {
+        ids.push(u.id)
+      }
+    }
+    return ids
   }
 
   const executeMode = (m, world) => {
@@ -675,15 +712,16 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     if (dragBoxRef.current.active) {
       dragBoxRef.current.endX = pt.x
       dragBoxRef.current.endY = pt.y
-      // Live selection preview highlight before mouse release
+      // Exact 3D screen-projected selection preview before mouse release
       const box = dragBoxRef.current
       if (Math.hypot(box.endX - box.startX, box.endY - box.startY) >= 8) {
-        const p1 = toWorld({ x: Math.min(box.startX, box.endX), y: Math.min(box.startY, box.endY) })
-        const p2 = toWorld({ x: Math.max(box.startX, box.endX), y: Math.max(box.startY, box.endY) })
         previewIdsRef.current = new Set(
-          engine.units
-            .filter((u) => u.factionId === localId && u.x >= p1.x && u.x <= p2.x && u.y >= p1.y && u.y <= p2.y)
-            .map((u) => u.id),
+          getUnitsInScreenRect(
+            Math.min(box.startX, box.endX),
+            Math.min(box.startY, box.endY),
+            Math.max(box.startX, box.endX),
+            Math.max(box.startY, box.endY),
+          ),
         )
       } else {
         previewIdsRef.current = new Set()
@@ -723,12 +761,18 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     if (dragDist < 8) {
       const world = toWorld({ x: box.endX, y: box.endY })
 
+      const canvas = canvasRef.current
+      const r3d = renderer3dRef.current
       let clicked = null
       let bestDist = Infinity
       for (const u of engine.units) {
         if (u.factionId !== localId) continue
-        const d = Math.hypot(u.x - world.x, u.y - world.y)
-        if (d < UNIT_TYPES[u.type].radius + 14 && d < bestDist) {
+        const yH = u.type === 'pteranodon' ? 55 : 12
+        const sp = r3d.worldToScreen(u.x, u.y, yH, canvas.clientWidth, canvas.clientHeight)
+        if (!sp.inFront) continue
+        const d = Math.hypot(sp.x - box.endX, sp.y - box.endY)
+        const hitRad = Math.max(22, UNIT_TYPES[u.type].radius * cameraRef.current.zoom * 1.15)
+        if (d < hitRad && d < bestDist) {
           bestDist = d
           clicked = u
         }
@@ -742,18 +786,10 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
         if (isDoubleClick) {
           // Double-click selects all visible owned dinosaurs of the same type on screen
           const canvas = canvasRef.current
-          const topLeft = toWorld({ x: 0, y: 0 })
-          const botRight = toWorld({ x: canvas.clientWidth, y: canvas.clientHeight })
+          const allVis = getUnitsInScreenRect(0, 0, canvas.clientWidth, canvas.clientHeight)
+          const visSet = new Set(allVis)
           const matching = engine.units
-            .filter(
-              (u) =>
-                u.factionId === localId &&
-                u.type === clicked.type &&
-                u.x >= topLeft.x &&
-                u.x <= botRight.x &&
-                u.y >= topLeft.y &&
-                u.y <= botRight.y,
-            )
+            .filter((u) => visSet.has(u.id) && u.type === clicked.type)
             .map((u) => u.id)
           setSelection(matching.length ? matching : [clicked.id])
         } else {
@@ -786,11 +822,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       }
       setSelection([])
     } else {
-      const p1 = toWorld({ x: Math.min(box.startX, box.endX), y: Math.min(box.startY, box.endY) })
-      const p2 = toWorld({ x: Math.max(box.startX, box.endX), y: Math.max(box.startY, box.endY) })
-      const ids = engine.units
-        .filter((u) => u.factionId === localId && u.x >= p1.x && u.x <= p2.x && u.y >= p1.y && u.y <= p2.y)
-        .map((u) => u.id)
+      const ids = getUnitsInScreenRect(
+        Math.min(box.startX, box.endX),
+        Math.min(box.startY, box.endY),
+        Math.max(box.startX, box.endX),
+        Math.max(box.startY, box.endY),
+      )
       setSelection(ids)
       if (ids.length) soundEngine.playSelect()
     }
@@ -798,13 +835,16 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
   const handleWheel = (e) => {
     const canvas = canvasRef.current
+    const r3d = renderer3dRef.current
+    if (!canvas || !r3d) return
     const cam = cameraRef.current
     const pt = getPoint(e)
     const w = canvas.clientWidth
     const h = canvas.clientHeight
-    const before = screenToWorld(pt.x, pt.y, cam, w, h)
-    cam.zoom = Math.max(0.4, Math.min(1.6, cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9)))
-    const after = screenToWorld(pt.x, pt.y, cam, w, h)
+    const before = r3d.screenToWorld(pt.x, pt.y, w, h)
+    cam.zoom = Math.max(0.45, Math.min(1.65, cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9)))
+    r3d.updateCamera(cam)
+    const after = r3d.screenToWorld(pt.x, pt.y, w, h)
     cam.x += before.x - after.x
     cam.y += before.y - after.y
   }
@@ -927,6 +967,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
           onWheel={handleWheel}
           onContextMenu={(e) => e.preventDefault()}
         />
+        <div ref={dragElRef} className="drag-select-box" style={{ display: 'none' }} />
 
         {hud && (
           <aside className="victory-panel">

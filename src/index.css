@@ -474,6 +474,14 @@ input {
   height: 100%;
   cursor: default;
 }
+.drag-select-box {
+  position: absolute;
+  pointer-events: none;
+  background: rgba(232, 214, 152, 0.16);
+  border: 2px solid #f3e5ab;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.35);
+  z-index: 8;
+}
 .game-viewport.mode-active .game-canvas {
   cursor: crosshair;
 }

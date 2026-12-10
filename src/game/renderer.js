@@ -234,7 +234,7 @@ export function renderGame({
   }
 }
 
-export function renderMinimap({ ctx, width, height, terrainCanvas, fog, engine, camera, viewW, viewH }) {
+export function renderMinimap({ ctx, width, height, terrainCanvas, fog, engine, camera, viewW, viewH, quad = null }) {
   ctx.clearRect(0, 0, width, height)
 
   // Scaled terrain
@@ -289,20 +289,31 @@ export function renderMinimap({ ctx, width, height, terrainCanvas, fog, engine, 
     ctx.restore()
   }
 
-  // Crisp white camera viewport rectangle clamped cleanly inside the Minimap border
-  const rawX = (camera.x - viewW / (2 * camera.zoom)) * sx
-  const rawY = (camera.y - viewH / (2 * camera.zoom)) * sy
-  const rawW = (viewW / camera.zoom) * sx
-  const rawH = (viewH / camera.zoom) * sy
-
-  const x1 = Math.max(1, Math.min(width - 2, rawX))
-  const y1 = Math.max(1, Math.min(height - 2, rawY))
-  const x2 = Math.max(x1 + 4, Math.min(width - 1, rawX + rawW))
-  const y2 = Math.max(y1 + 4, Math.min(height - 1, rawY + rawH))
-
+  // Crisp white camera viewport frustum clamped cleanly inside the Minimap border
   ctx.strokeStyle = '#ffffff'
   ctx.lineWidth = 1.6
-  ctx.strokeRect(x1, y1, x2 - x1, y2 - y1)
+  if (quad && quad.length === 4) {
+    ctx.beginPath()
+    quad.forEach((p, idx) => {
+      const mx = Math.max(1, Math.min(width - 1, p.x * sx))
+      const my = Math.max(1, Math.min(height - 1, p.y * sy))
+      if (idx === 0) ctx.moveTo(mx, my)
+      else ctx.lineTo(mx, my)
+    })
+    ctx.closePath()
+    ctx.stroke()
+  } else {
+    const rawX = (camera.x - viewW / (2 * camera.zoom)) * sx
+    const rawY = (camera.y - viewH / (2 * camera.zoom)) * sy
+    const rawW = (viewW / camera.zoom) * sx
+    const rawH = (viewH / camera.zoom) * sy
+
+    const x1 = Math.max(1, Math.min(width - 2, rawX))
+    const y1 = Math.max(1, Math.min(height - 2, rawY))
+    const x2 = Math.max(x1 + 4, Math.min(width - 1, rawX + rawW))
+    const y2 = Math.max(y1 + 4, Math.min(height - 1, rawY + rawH))
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1)
+  }
 }
 
 function drawNestCamp(ctx, camp, engine, isSelected, isHovered, isVisible) {
