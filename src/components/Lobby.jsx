@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { BOT_NAMES, BUILDING_TYPES, NEON_COLORS, UNIT_LIST } from '../game/constants'
+import { BOT_NAMES, BUILDING_TYPES, NEON_COLORS, UNIT_LIST, WORLD_HEIGHT, WORLD_WIDTH } from '../game/constants'
+import {
+  drawPteranodonSprite,
+  drawRaptorSprite,
+  drawTrexSprite,
+  drawTrikeSprite,
+  drawWaterRipples,
+} from '../game/renderer'
+import { createTerrainCanvas } from '../game/terrain'
 import {
   buildInviteLink,
   createRoomChannel,
@@ -9,6 +17,132 @@ import {
   supabase,
 } from '../lib/supabase'
 import { DinoIcon } from './DinoIcons'
+
+function LobbyBackgroundCanvas() {
+  const canvasRef = useRef(null)
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const terrain = createTerrainCanvas(2026)
+
+    // Ambient roaming dinosaurs & soaring Pteranodons across the sunlit valley
+    const walkers = [
+      { type: 'raptor', x: 960, y: 820, angle: 0.3, speed: 52, phase: 0, color: '#2563eb' },
+      { type: 'raptor', x: 925, y: 855, angle: 0.32, speed: 50, phase: 1.8, color: '#2563eb' },
+      { type: 'triceratops', x: 1320, y: 1120, angle: -2.4, speed: 28, phase: 0.9, color: '#d97706' },
+      { type: 'triceratops', x: 1370, y: 1150, angle: -2.35, speed: 27, phase: 2.5, color: '#d97706' },
+      { type: 'trex', x: 1580, y: 760, angle: 2.1, speed: 26, phase: 0.4, color: '#dc2626' },
+      { type: 'raptor', x: 1710, y: 1030, angle: -1.1, speed: 48, phase: 3.1, color: '#0d9488' },
+    ]
+    const flyers = [
+      { cx: 1360, cy: 960, rx: 390, ry: 220, speed: 0.34, t: 0.0, color: '#2563eb' },
+      { cx: 1460, cy: 1020, rx: 460, ry: 260, speed: -0.26, t: 2.2, color: '#d97706' },
+      { cx: 1280, cy: 880, rx: 320, ry: 190, speed: 0.41, t: 4.1, color: '#dc2626' },
+    ]
+
+    let rafId = 0
+    let lastTs = performance.now()
+    let elapsed = 0
+
+    const frame = (ts) => {
+      const dt = Math.min(0.05, (ts - lastTs) / 1000)
+      lastTs = ts
+      elapsed += dt
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const w = canvas.clientWidth
+      const h = canvas.clientHeight
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr)
+        canvas.height = Math.floor(h * dpr)
+      }
+
+      // Gentle scenic camera drift across the sunlit valley
+      const camX = WORLD_WIDTH * 0.5 + Math.sin(elapsed * 0.11) * 380
+      const camY = WORLD_HEIGHT * 0.5 + Math.cos(elapsed * 0.085) * 240
+      const zoom = 0.88
+
+      const ctx = canvas.getContext('2d')
+      ctx.save()
+      ctx.scale(dpr, dpr)
+      ctx.fillStyle = '#3e5229'
+      ctx.fillRect(0, 0, w, h)
+
+      ctx.translate(w / 2, h / 2)
+      ctx.scale(zoom, zoom)
+      ctx.translate(-camX, -camY)
+
+      ctx.drawImage(terrain, 0, 0)
+      drawWaterRipples(ctx, elapsed)
+
+      // Update & draw roaming ground dinosaurs
+      for (const d of walkers) {
+        d.angle += Math.sin(elapsed * 0.5 + d.phase) * 0.12 * dt
+        d.x += Math.cos(d.angle) * d.speed * dt
+        d.y += Math.sin(d.angle) * d.speed * dt
+        if (d.x < 450 || d.x > WORLD_WIDTH - 450) d.angle = Math.PI - d.angle
+        if (d.y < 380 || d.y > WORLD_HEIGHT - 380) d.angle = -d.angle
+        d.phase += dt * (d.type === 'raptor' ? 11 : 7)
+
+        ctx.save()
+        ctx.translate(d.x, d.y)
+        ctx.fillStyle = 'rgba(20, 28, 12, 0.34)'
+        ctx.beginPath()
+        ctx.ellipse(4, 6, d.type === 'trex' ? 28 : 18, d.type === 'trex' ? 16 : 10, d.angle, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.rotate(d.angle)
+        if (d.type === 'raptor') drawRaptorSprite(ctx, d.color, d.phase, false, false)
+        else if (d.type === 'triceratops') drawTrikeSprite(ctx, d.color, d.phase, false, false)
+        else drawTrexSprite(ctx, d.color, d.phase, false)
+        ctx.restore()
+      }
+
+      // Update & draw soaring Pteranodons with offset ground wing shadows
+      for (const f of flyers) {
+        f.t += dt * f.speed
+        const x = f.cx + Math.cos(f.t) * f.rx
+        const y = f.cy + Math.sin(f.t) * f.ry
+        const vx = -Math.sin(f.t) * f.rx * f.speed
+        const vy = Math.cos(f.t) * f.ry * f.speed
+        const angle = Math.atan2(vy, vx)
+        const flapPhase = elapsed * 8.5 + f.t * 2
+        const wingBeat = Math.sin(flapPhase) * 7
+
+        // Ground wing shadow
+        ctx.save()
+        ctx.translate(x + 22, y + 26)
+        ctx.rotate(angle)
+        ctx.fillStyle = 'rgba(18, 26, 12, 0.32)'
+        ctx.beginPath()
+        ctx.moveTo(14, 0)
+        ctx.lineTo(-2, -26 + wingBeat * 0.4)
+        ctx.lineTo(-10, -8)
+        ctx.lineTo(-16, 0)
+        ctx.lineTo(-10, 8)
+        ctx.lineTo(-2, 26 - wingBeat * 0.4)
+        ctx.closePath()
+        ctx.fill()
+        ctx.restore()
+
+        // Flying Pteranodon
+        ctx.save()
+        ctx.translate(x, y)
+        ctx.rotate(angle)
+        drawPteranodonSprite(ctx, f.color, flapPhase, false)
+        ctx.restore()
+      }
+
+      ctx.restore()
+      rafId = requestAnimationFrame(frame)
+    }
+
+    rafId = requestAnimationFrame(frame)
+    return () => cancelAnimationFrame(rafId)
+  }, [])
+
+  return <canvas ref={canvasRef} className="lobby-bg-canvas" aria-hidden="true" />
+}
 
 function buildFourFactionRoster(humans) {
   const usedColors = new Set(humans.map((h) => h.color))
@@ -217,11 +351,15 @@ export function Lobby({ clientId, onStartMatch }) {
 
   return (
     <div className="lobby-shell">
+      <LobbyBackgroundCanvas />
+      <div className="lobby-vignette" aria-hidden="true" />
       <div className="lobby-card">
         <header className="lobby-header">
           <div className="lobby-brand">
-            <div className="brand-badge" style={{ borderColor: selectedColor, boxShadow: `0 0 24px ${selectedColor}44` }}>
-              <DinoIcon type="trex" color={selectedColor} size={36} />
+            <div className="brand-crest" style={{ '--crest-color': selectedColor }}>
+              <div className="crest-inner">
+                <DinoIcon type="trex" color={selectedColor} size={42} />
+              </div>
             </div>
             <div>
               <h1>PARAGAME</h1>
@@ -250,7 +388,7 @@ export function Lobby({ clientId, onStartMatch }) {
             </label>
 
             <div className="field-label">
-              <span>Neon Faction Color</span>
+              <span>Faction Banner Color</span>
               <div className="color-picker">
                 {NEON_COLORS.map((c) => {
                   const active = selectedColor === c.hex

@@ -712,7 +712,21 @@ export class GameEngine {
             if (dist <= drop.radius + 22) {
               // Deposit carried resources
               if (faction && unit.carryType && unit.carryAmount > 0) {
+                const deposited = Math.round(unit.carryAmount)
                 faction[unit.carryType] += unit.carryAmount
+                if (unit.factionId === this.localFactionId && deposited > 0) {
+                  const resColors = { food: '#ff6b6b', wood: '#d9a05b', stone: '#e2e8f0' }
+                  const resLabels = { food: 'Food', wood: 'Wood', stone: 'Stone' }
+                  this.effects.push({
+                    type: 'float_text',
+                    x: drop.x + (Math.random() - 0.5) * 24,
+                    y: drop.y - 26,
+                    text: `+${deposited} ${resLabels[unit.carryType] || ''}`,
+                    color: resColors[unit.carryType] || '#fef08a',
+                    age: 0,
+                    duration: 1.25,
+                  })
+                }
               }
               unit.carryAmount = 0
               unit.carryType = null
@@ -1035,6 +1049,18 @@ export class GameEngine {
       angle: attacker.angle,
       color: attackerFaction?.color || '#dc2626',
       scale: attacker.type === 'trex' ? 1.65 : attacker.type === 'triceratops' ? 1.15 : 0.85,
+      age: 0,
+      duration: 0.28,
+    })
+
+    // Crisp combat hit sparks
+    this.effects.push({
+      type: 'sparks',
+      x: target.x,
+      y: target.y,
+      color: attacker.type === 'trex' ? '#fbbf24' : '#fff7ed',
+      seed: Math.random() * Math.PI * 2,
+      count: attacker.type === 'trex' ? 8 : 5,
       age: 0,
       duration: 0.28,
     })

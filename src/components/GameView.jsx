@@ -81,6 +81,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
   const [mode, setMode] = useState(null)
   const [muted, setMuted] = useState(soundEngine.isMuted())
   const [netConnected, setNetConnected] = useState(matchConfig.mode === 'singleplayer')
+  const [hoveredTip, setHoveredTip] = useState(null)
   const [, setSelVersion] = useState(0)
 
   const broadcastEvent = useCallback((event, payload) => {
@@ -927,7 +928,30 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
             </div>
           </div>
 
-          <div className="cmd-panel">
+          <div className="cmd-panel" onMouseLeave={() => setHoveredTip(null)}>
+            {hoveredTip && (
+              <div className="cmd-tooltip" role="tooltip">
+                <div className="tip-head">
+                  <strong>{hoveredTip.title}</strong>
+                  <span className="tip-key">[{hoveredTip.hotkey}]</span>
+                </div>
+                {hoveredTip.costs && hoveredTip.costs.length > 0 && (
+                  <div className="tip-costs">
+                    {hoveredTip.costs.map((c) => (
+                      <span key={c.label} className={`tip-cost ${c.kind}`}>
+                        {c.value} {c.label}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {hoveredTip.req && (
+                  <div className={`tip-req ${hoveredTip.reqMet ? 'met' : 'missing'}`}>
+                    {hoveredTip.reqMet ? '✓ ' : '✗ '}Requires: {hoveredTip.req}
+                  </div>
+                )}
+                <div className="tip-desc">{hoveredTip.desc}</div>
+              </div>
+            )}
             <div className="cmd-grid">
               {UNIT_LIST.map((u) => {
                 const missing = u.requiresBuilding && !engine.hasCompletedBuilding(localId, u.requiresBuilding)
@@ -936,18 +960,28 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                   prodCamp &&
                   engine.canAffordUnit(faction, u.id) &&
                   engine.getFactionSupplyUsed(localId) < engine.getFactionSupplyCap(localId)
+                const costs = [
+                  u.foodCost ? { kind: 'food', label: 'Food', value: u.foodCost } : null,
+                  u.woodCost ? { kind: 'wood', label: 'Wood', value: u.woodCost } : null,
+                  u.stoneCost ? { kind: 'stone', label: 'Stone', value: u.stoneCost } : null,
+                  u.amberCost ? { kind: 'amber', label: 'Amber', value: u.amberCost } : null,
+                ].filter(Boolean)
+                const tip = {
+                  title: `Train ${u.name}`,
+                  hotkey: u.hotkey,
+                  costs,
+                  req: u.requiresBuilding ? BUILDING_TYPES[u.requiresBuilding].name : null,
+                  reqMet: !missing,
+                  desc: `${u.role} • ${u.maxHp} HP • ${u.damage} Atk • ${u.armor} Armor`,
+                }
                 return (
                   <button
                     key={u.id}
                     type="button"
                     className={`cmd-btn ${ok ? '' : 'locked'}`}
-                    disabled={!ok}
-                    onClick={() => handleQueue(u.id)}
-                    title={
-                      missing
-                        ? `${u.name} — requires ${BUILDING_TYPES[u.requiresBuilding].name}`
-                        : `${u.name} [${u.hotkey}] — ${costText(u)}`
-                    }
+                    aria-disabled={!ok}
+                    onClick={() => ok && handleQueue(u.id)}
+                    onMouseEnter={() => setHoveredTip(tip)}
                   >
                     <span className="hotkey-badge">{u.hotkey}</span>
                     <DinoIcon type={u.id} color={me.color} size={32} />
@@ -957,14 +991,27 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
               })}
               {BUILDING_LIST.map((b) => {
                 const ok = hasForager && faction && engine.canAffordBuilding(faction, b.id)
+                const costs = [
+                  b.woodCost ? { kind: 'wood', label: 'Wood', value: b.woodCost } : null,
+                  b.stoneCost ? { kind: 'stone', label: 'Stone', value: b.stoneCost } : null,
+                  b.amberCost ? { kind: 'amber', label: 'Amber', value: b.amberCost } : null,
+                ].filter(Boolean)
+                const tip = {
+                  title: `Build ${b.name}`,
+                  hotkey: b.hotkey,
+                  costs,
+                  req: 'Forager worker',
+                  reqMet: hasForager,
+                  desc: b.description,
+                }
                 return (
                   <button
                     key={b.id}
                     type="button"
                     className={`cmd-btn build ${ok ? '' : 'locked'} ${mode === `build:${b.id}` ? 'active' : ''}`}
-                    disabled={!ok}
-                    onClick={() => startBuild(b.id)}
-                    title={`Build ${b.name} [${b.hotkey}] — ${costText(b)} — ${b.description}`}
+                    aria-disabled={!ok}
+                    onClick={() => ok && startBuild(b.id)}
+                    onMouseEnter={() => setHoveredTip(tip)}
                   >
                     <span className="hotkey-badge">{b.hotkey}</span>
                     <DinoIcon type={b.id} color={me.color} size={32} />
@@ -976,18 +1023,46 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 type="button"
                 className={`cmd-btn ${mode === 'attack_move' ? 'active' : ''}`}
                 onClick={() => startMode('attack_move')}
-                title="Attack-Move [A]"
+                onMouseEnter={() =>
+                  setHoveredTip({
+                    title: 'Attack-Move',
+                    hotkey: 'A',
+                    desc: 'Selected army advances and engages any hostile dinosaurs along the way.',
+                  })
+                }
               >
                 <span className="hotkey-badge">A</span>
                 <span className="cmd-glyph">⚔</span>
                 <span className="cmd-label">Attack-Move</span>
               </button>
-              <button type="button" className="cmd-btn" onClick={handleStop} title="Stop [S]">
+              <button
+                type="button"
+                className="cmd-btn"
+                onClick={handleStop}
+                onMouseEnter={() =>
+                  setHoveredTip({
+                    title: 'Stop',
+                    hotkey: 'S',
+                    desc: 'Halts all current movement, gathering, or attack orders.',
+                  })
+                }
+              >
                 <span className="hotkey-badge">S</span>
                 <span className="cmd-glyph">■</span>
                 <span className="cmd-label">Stop</span>
               </button>
-              <button type="button" className="cmd-btn" onClick={handleHold} title="Hold Position [H]">
+              <button
+                type="button"
+                className="cmd-btn"
+                onClick={handleHold}
+                onMouseEnter={() =>
+                  setHoveredTip({
+                    title: 'Hold Position',
+                    hotkey: 'H',
+                    desc: 'Selected dinosaurs stand their ground and only attack enemies within reach.',
+                  })
+                }
+              >
                 <span className="hotkey-badge">H</span>
                 <span className="cmd-glyph">⛨</span>
                 <span className="cmd-label">Hold</span>
@@ -996,7 +1071,13 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 type="button"
                 className={`cmd-btn ${mode === 'rally' ? 'active' : ''}`}
                 onClick={() => startMode('rally')}
-                title="Set Rally Point [R]"
+                onMouseEnter={() =>
+                  setHoveredTip({
+                    title: 'Set Rally Point',
+                    hotkey: 'R',
+                    desc: 'Plants a faction rally flag so newly hatched combat dinos march there automatically.',
+                  })
+                }
               >
                 <span className="hotkey-badge">R</span>
                 <span className="cmd-glyph">⚑</span>

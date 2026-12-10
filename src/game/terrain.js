@@ -60,12 +60,29 @@ export function createTerrainCanvas(seed = 1337) {
     ctx.fill()
   }
 
-  // 3. Fine grass grain / meadow stippling for crisp daylight texture
-  for (let i = 0; i < 950; i++) {
+  // 3. Fine grass grain & organic sunlit grass tufts across meadows
+  for (let i = 0; i < 850; i++) {
     const x = rand() * WORLD_WIDTH
     const y = rand() * WORLD_HEIGHT
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(195, 210, 125, 0.14)' : 'rgba(38, 56, 24, 0.14)'
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(195, 212, 126, 0.14)' : 'rgba(38, 56, 24, 0.14)'
     ctx.fillRect(x, y, 3 + rand() * 5, 2 + rand() * 3)
+  }
+  for (let i = 0; i < 420; i++) {
+    const x = 40 + rand() * (WORLD_WIDTH - 80)
+    const y = 40 + rand() * (WORLD_HEIGHT - 80)
+    ctx.save()
+    ctx.translate(x, y)
+    ctx.strokeStyle = rand() > 0.45 ? 'rgba(168, 192, 96, 0.48)' : 'rgba(54, 78, 34, 0.45)'
+    ctx.lineWidth = 1.4
+    ctx.lineCap = 'round'
+    for (let b = -1; b <= 1; b++) {
+      const h = 5 + rand() * 5
+      ctx.beginPath()
+      ctx.moveTo(b * 3, 0)
+      ctx.quadraticCurveTo(b * 4.5, -h * 0.6, b * 6 + (rand() - 0.5) * 2, -h)
+      ctx.stroke()
+    }
+    ctx.restore()
   }
 
   // 4. Warm prehistoric watering holes, rivers & mud flats (kept outside nests)
@@ -109,44 +126,54 @@ export function createTerrainCanvas(seed = 1337) {
     ctx.restore()
   }
 
-  // 5. Earthy beaten dirt paths linking the 10 nests
+  // 5. Natural curved earthy dirt trails with soft feathered edges & scattered pebbles
   const trails = [
     [0, 4], [4, 1], [0, 6], [6, 2], [2, 5], [5, 3], [3, 7], [7, 1],
     [6, 8], [8, 4], [8, 9], [9, 5], [9, 7], [6, 9], [8, 7],
   ]
   ctx.save()
   ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
   for (const [aIdx, bIdx] of trails) {
     const a = CAMP_LAYOUT[aIdx]
     const b = CAMP_LAYOUT[bIdx]
-    const mx = (a.x + b.x) / 2 + (rand() - 0.5) * 90
-    const my = (a.y + b.y) / 2 + (rand() - 0.5) * 90
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const nx = -dy
+    const ny = dx
+    const len = Math.hypot(dx, dy) || 1
+    const bend = (rand() - 0.5) * 140
+    const mx = (a.x + b.x) / 2 + (nx / len) * bend
+    const my = (a.y + b.y) / 2 + (ny / len) * bend
 
-    // Soft earthy border
-    ctx.strokeStyle = 'rgba(116, 92, 56, 0.45)'
-    ctx.lineWidth = 42
-    ctx.beginPath()
-    ctx.moveTo(a.x, a.y)
-    ctx.quadraticCurveTo(mx, my, b.x, b.y)
-    ctx.stroke()
+    // Multi-pass feathered earth gradient (no hard lines or road dashes)
+    const passes = [
+      { width: 54, color: 'rgba(110, 92, 56, 0.16)' },
+      { width: 38, color: 'rgba(136, 112, 70, 0.28)' },
+      { width: 24, color: 'rgba(168, 140, 94, 0.34)' },
+      { width: 12, color: 'rgba(192, 166, 118, 0.24)' },
+    ]
+    for (const pass of passes) {
+      ctx.strokeStyle = pass.color
+      ctx.lineWidth = pass.width
+      ctx.beginPath()
+      ctx.moveTo(a.x, a.y)
+      ctx.quadraticCurveTo(mx, my, b.x, b.y)
+      ctx.stroke()
+    }
 
-    // Sunlit sandy trail core
-    ctx.strokeStyle = 'rgba(184, 156, 108, 0.52)'
-    ctx.lineWidth = 24
-    ctx.beginPath()
-    ctx.moveTo(a.x, a.y)
-    ctx.quadraticCurveTo(mx, my, b.x, b.y)
-    ctx.stroke()
-
-    // Worn footpath center dashes
-    ctx.strokeStyle = 'rgba(216, 192, 144, 0.35)'
-    ctx.setLineDash([12, 18])
-    ctx.lineWidth = 6
-    ctx.beginPath()
-    ctx.moveTo(a.x, a.y)
-    ctx.quadraticCurveTo(mx, my, b.x, b.y)
-    ctx.stroke()
-    ctx.setLineDash([])
+    // Small organic pebbles & dirt flecks along the curve
+    const pebbleCount = Math.floor(len / 48)
+    for (let i = 1; i < pebbleCount; i++) {
+      const t = i / pebbleCount
+      const inv = 1 - t
+      const px = inv * inv * a.x + 2 * inv * t * mx + t * t * b.x + (rand() - 0.5) * 26
+      const py = inv * inv * a.y + 2 * inv * t * my + t * t * b.y + (rand() - 0.5) * 26
+      ctx.fillStyle = rand() > 0.45 ? 'rgba(104, 88, 62, 0.52)' : 'rgba(210, 194, 156, 0.48)'
+      ctx.beginPath()
+      ctx.ellipse(px, py, 2 + rand() * 3.2, 1.5 + rand() * 2.2, rand() * Math.PI, 0, Math.PI * 2)
+      ctx.fill()
+    }
   }
   ctx.restore()
 

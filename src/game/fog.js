@@ -18,75 +18,117 @@ export class FogOfWar {
     this.cellH = WORLD_HEIGHT / rows
     this.grid = new Uint8Array(cols * rows)
 
-    // Offscreen low-res fog bitmap upscaled smoothly onto main canvas & minimap
+    // Higher-resolution smooth radial-gradient fog canvases (560x400) for atmospheric edges
+    this.mapW = 560
+    this.mapH = 400
+    this.scaleX = this.mapW / WORLD_WIDTH
+    this.scaleY = this.mapH / WORLD_HEIGHT
+
     this.canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null
-    if (this.canvas) {
-      this.canvas.width = cols
-      this.canvas.height = rows
+    this.exploredCanvas = typeof document !== 'undefined' ? document.createElement('canvas') : null
+    if (this.canvas && this.exploredCanvas) {
+      this.canvas.width = this.mapW
+      this.canvas.height = this.mapH
       this.ctx = this.canvas.getContext('2d')
-      this.imageData = this.ctx.createImageData(cols, rows)
+
+      this.exploredCanvas.width = this.mapW
+      this.exploredCanvas.height = this.mapH
+      this.exploredCtx = this.exploredCanvas.getContext('2d')
+      this._fillUnexplored()
     }
+  }
+
+  _fillUnexplored() {
+    if (!this.exploredCtx) return
+    this.exploredCtx.globalCompositeOperation = 'source-over'
+    this.exploredCtx.fillStyle = 'rgba(18, 21, 14, 0.94)'
+    this.exploredCtx.fillRect(0, 0, this.mapW, this.mapH)
   }
 
   reset() {
     this.grid.fill(FOG_UNEXPLORED)
+    this._fillUnexplored()
   }
 
   update(engine, viewerFactionId) {
-    const { cols, rows, grid } = this
+    const { grid } = this
 
-    // Demote previously visible tiles to explored shroud
+    // Demote previously visible cells to explored
     for (let i = 0; i < grid.length; i++) {
       if (grid[i] === FOG_VISIBLE) grid[i] = FOG_EXPLORED
     }
 
-    // Reveal vision circles around owned camps
+    const visionSources = []
+
     for (const camp of engine.camps) {
       if (camp.ownerId === viewerFactionId) {
         this._revealCircle(camp.x, camp.y, CAMP_VISION_RADIUS)
+        visionSources.push({ x: camp.x, y: camp.y, r: CAMP_VISION_RADIUS })
       }
     }
 
-    // Reveal vision circles around owned tech buildings
     for (const b of engine.buildings || []) {
       if (b.factionId === viewerFactionId) {
         const spec = BUILDING_TYPES[b.type]
-        this._revealCircle(b.x, b.y, spec?.visionRadius || 340)
+        const r = spec?.visionRadius || 340
+        this._revealCircle(b.x, b.y, r)
+        visionSources.push({ x: b.x, y: b.y, r })
       }
     }
 
-    // Reveal vision circles around player's dinosaurs (Pteranodon has extra-large scouting vision!)
     for (const unit of engine.units) {
       if (unit.factionId === viewerFactionId) {
         const spec = UNIT_TYPES[unit.type]
-        this._revealCircle(unit.x, unit.y, spec?.visionRadius || 300)
+        const r = spec?.visionRadius || 300
+        this._revealCircle(unit.x, unit.y, r)
+        visionSources.push({ x: unit.x, y: unit.y, r })
       }
     }
 
-    // Paint fog bitmap (Unexplored = deep warm shadow, Explored = translucent dusk shroud, Visible = clear)
-    if (this.ctx && this.imageData) {
-      const data = this.imageData.data
-      for (let i = 0; i < grid.length; i++) {
-        const off = i * 4
-        const state = grid[i]
-        if (state === FOG_VISIBLE) {
-          data[off] = 0
-          data[off + 1] = 0
-          data[off + 2] = 0
-          data[off + 3] = 0
-        } else if (state === FOG_EXPLORED) {
-          data[off] = 24
-          data[off + 1] = 26
-          data[off + 2] = 18
-          data[off + 3] = 122
-        } else {
-          data[off] = 19
-          data[off + 1] = 22
-          data[off + 2] = 16
-          data[off + 3] = 238
-        }
+    // Paint smooth radial-gradient Fog of War onto offscreen canvas
+    if (this.ctx && this.exploredCtx) {
+      const { ctx, exploredCtx, mapW, mapH, scaleX, scaleY } = this
+
+      // 1. Permanently carve smooth radial circles out of the unexplored shroud
+      exploredCtx.globalCompositeOperation = 'destination-out'
+      for (const s of visionSources) {
+        const cx = s.x * scaleX
+        const cy = s.y * scaleY
+        const rr = s.r * scaleX
+        const g = exploredCtx.createRadialGradient(cx, cy, rr * 0.65, cx, cy, rr * 1.05)
+        g.addColorStop(0, 'rgba(0,0,0,1)')
+        g.addColorStop(1, 'rgba(0,0,0,0)')
+        exploredCtx.fillStyle = g
+        exploredCtx.beginPath()
+        exploredCtx.arc(cx, cy, rr * 1.05, 0, Math.PI * 2)
+        exploredCtx.fill()
       }
-      this.ctx.putImageData(this.imageData, 0, 0)
+      exploredCtx.globalCompositeOperation = 'source-over'
+
+      // 2. Render per-frame dimmed shroud for explored-but-unseen areas
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.clearRect(0, 0, mapW, mapH)
+      ctx.fillStyle = 'rgba(22, 26, 17, 0.50)'
+      ctx.fillRect(0, 0, mapW, mapH)
+
+      // 3. Carve silky radial active vision circles out of the dimmed shroud
+      ctx.globalCompositeOperation = 'destination-out'
+      for (const s of visionSources) {
+        const cx = s.x * scaleX
+        const cy = s.y * scaleY
+        const rr = s.r * scaleX
+        const g = ctx.createRadialGradient(cx, cy, rr * 0.62, cx, cy, rr)
+        g.addColorStop(0, 'rgba(0,0,0,1)')
+        g.addColorStop(1, 'rgba(0,0,0,0)')
+        ctx.fillStyle = g
+        ctx.beginPath()
+        ctx.arc(cx, cy, rr, 0, Math.PI * 2)
+        ctx.fill()
+      }
+
+      // 4. Composite unexplored mist over the dimmed layer
+      ctx.globalCompositeOperation = 'source-over'
+      ctx.drawImage(this.exploredCanvas, 0, 0)
     }
   }
 

@@ -3,6 +3,7 @@ import {
   CAMP_BASE_RADIUS,
   CAMP_CAPTURE_RADIUS,
   UNIT_TYPES,
+  WATER_PONDS,
   WILD_FACTION_ID,
   WORLD_HEIGHT,
   WORLD_WIDTH,
@@ -60,8 +61,9 @@ export function renderGame({
   ctx.scale(camera.zoom, camera.zoom)
   ctx.translate(-camera.x, -camera.y)
 
-  // 1. Lush sunlit prehistoric terrain
+  // 1. Lush sunlit prehistoric terrain + gentle animated water ripples
   ctx.drawImage(terrainCanvas, 0, 0)
+  drawWaterRipples(ctx, engine.time)
 
   // 2. Gatherable Resource Nodes (Food berry bushes, Wood trees, Stone outcrops)
   for (const res of engine.resources || []) {
@@ -145,14 +147,17 @@ export function renderGame({
     drawDinosaur(ctx, unit, engine, selectedUnitIds.has(unit.id))
   }
 
-  // 9. Foreground bite & dust effects
+  // 9. Foreground combat effects (bites, hit sparks, death dust, floating resource popups)
   for (const fx of engine.effects) {
-    if ((fx.type === 'bite' || fx.type === 'death') && fog.isVisible(fx.x, fx.y)) {
+    if (
+      (fx.type === 'bite' || fx.type === 'death' || fx.type === 'sparks') &&
+      fog.isVisible(fx.x, fx.y)
+    ) {
       drawEffect(ctx, fx)
     }
   }
 
-  // 10. Real 3-stage Fog of War overlay
+  // 10. Real 3-stage smooth radial Fog of War overlay
   if (fog.canvas) {
     ctx.save()
     ctx.imageSmoothingEnabled = true
@@ -160,23 +165,47 @@ export function renderGame({
     ctx.restore()
   }
 
-  // 11. Building placement ghost preview
+  // 10b. Floating "+15 Food/Wood/Stone" drop-off popups drawn crisp above terrain/fog
+  for (const fx of engine.effects) {
+    if (fx.type === 'float_text') {
+      drawEffect(ctx, fx)
+    }
+  }
+
+  // 11. Translucent green/red building placement preview under cursor
   if (buildGhost && buildGhost.type) {
     const spec = BUILDING_TYPES[buildGhost.type]
     if (spec) {
       ctx.save()
       ctx.translate(buildGhost.x, buildGhost.y)
-      ctx.fillStyle = buildGhost.valid ? 'rgba(34, 197, 94, 0.28)' : 'rgba(239, 68, 68, 0.34)'
+      // Outer placement clearance ring
+      ctx.fillStyle = buildGhost.valid ? 'rgba(34, 197, 94, 0.24)' : 'rgba(239, 68, 68, 0.30)'
       ctx.strokeStyle = buildGhost.valid ? '#4ade80' : '#f87171'
       ctx.lineWidth = 2.6
+      ctx.setLineDash([7, 5])
+      ctx.beginPath()
+      ctx.arc(0, 0, spec.radius + 6, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+      ctx.setLineDash([])
+
+      // Inner translucent structure silhouette
+      ctx.fillStyle = buildGhost.valid ? 'rgba(74, 222, 128, 0.32)' : 'rgba(248, 113, 113, 0.35)'
       ctx.beginPath()
       ctx.arc(0, 0, spec.radius, 0, Math.PI * 2)
       ctx.fill()
       ctx.stroke()
+
+      // Clear parchment status label
       ctx.font = '700 12px Georgia, serif'
       ctx.textAlign = 'center'
-      ctx.fillStyle = '#ffffff'
-      ctx.fillText(spec.name, 0, -spec.radius - 8)
+      const text = buildGhost.valid ? `${spec.name} (Click to Place)` : `${spec.name} — Blocked`
+      const tw = ctx.measureText(text).width + 14
+      ctx.fillStyle = buildGhost.valid ? 'rgba(20, 48, 26, 0.88)' : 'rgba(92, 20, 20, 0.9)'
+      roundRect(ctx, -tw / 2, -spec.radius - 28, tw, 20, 5)
+      ctx.fill()
+      ctx.fillStyle = '#fef9e7'
+      ctx.fillText(text, 0, -spec.radius - 14)
       ctx.restore()
     }
   }
@@ -713,64 +742,164 @@ function drawBuilding(ctx, b, engine, isSelected) {
   ctx.fill()
 
   if (b.type === 'enclosure') {
-    // Wooden palisade corral for Triceratops
-    ctx.fillStyle = '#8b6f47'
+    // Herbivore Enclosure: wooden fenced paddock with hay bedding & feeding trough
+    ctx.fillStyle = '#7f6944'
     ctx.beginPath()
     ctx.arc(0, 0, r, 0, Math.PI * 2)
     ctx.fill()
-    ctx.fillStyle = '#5e733b'
+    ctx.fillStyle = '#62783c'
     ctx.beginPath()
-    ctx.arc(0, 0, r - 8, 0, Math.PI * 2)
+    ctx.arc(0, 0, r - 6, 0, Math.PI * 2)
     ctx.fill()
-    for (let i = 0; i < 14; i++) {
-      const a = (i / 14) * Math.PI * 2
-      ctx.fillStyle = i % 2 === 0 ? '#6e4c26' : '#8c6239'
+
+    // Golden hay patch inside paddock
+    ctx.fillStyle = '#c8a656'
+    ctx.beginPath()
+    ctx.ellipse(-8, 7, 13, 9, 0.25, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Wooden feeding trough filled with greens & berries
+    ctx.fillStyle = '#5a3a1e'
+    ctx.strokeStyle = '#2b1b0c'
+    ctx.lineWidth = 1.4
+    ctx.beginPath()
+    ctx.roundRect(2, -13, 18, 10, 2)
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = '#4e8a38'
+    ctx.fillRect(4, -11, 14, 6)
+
+    // Timber fence rails & posts around perimeter
+    ctx.strokeStyle = '#8b5e34'
+    ctx.lineWidth = 3.2
+    ctx.beginPath()
+    ctx.arc(0, 0, r - 3, 0, Math.PI * 2)
+    ctx.stroke()
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2
+      ctx.fillStyle = i % 2 === 0 ? '#5c3b1e' : '#7a5029'
+      ctx.strokeStyle = '#2b1b0c'
+      ctx.lineWidth = 1
       ctx.beginPath()
-      ctx.arc(Math.cos(a) * (r - 4), Math.sin(a) * (r - 4), 5, 0, Math.PI * 2)
+      ctx.arc(Math.cos(a) * (r - 3), Math.sin(a) * (r - 3), 4.2, 0, Math.PI * 2)
       ctx.fill()
+      ctx.stroke()
     }
+    // Faction banner cloth draped on gate
     ctx.fillStyle = color
-    ctx.fillRect(-10, -10, 20, 20)
+    ctx.beginPath()
+    ctx.roundRect(-14, -14, 12, 10, 2)
+    ctx.fill()
+    ctx.strokeStyle = '#fef3c7'
+    ctx.lineWidth = 1
+    ctx.stroke()
   } else if (b.type === 'roost') {
-    // Tall timber & stone cliff perch for Pteranodons
-    ctx.fillStyle = '#756f63'
-    ctx.beginPath()
-    ctx.arc(0, 0, r, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.strokeStyle = '#3d382f'
+    // Sky Roost: tiered rocky cliff spire with woven eyrie nest & perch beams
+    ctx.fillStyle = '#6c665b'
+    ctx.strokeStyle = '#332f28'
     ctx.lineWidth = 2
-    ctx.stroke()
-    ctx.fillStyle = '#9c8359'
     ctx.beginPath()
-    ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2)
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2
+      const rad = r * (i % 2 === 0 ? 1.02 : 0.86)
+      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad)
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad)
+    }
+    ctx.closePath()
     ctx.fill()
-    ctx.strokeStyle = color
-    ctx.lineWidth = 4
-    ctx.beginPath()
-    ctx.moveTo(-16, -6)
-    ctx.lineTo(0, -16)
-    ctx.lineTo(16, -6)
-    ctx.moveTo(-14, 8)
-    ctx.lineTo(0, 0)
-    ctx.lineTo(14, 8)
     ctx.stroke()
+
+    // Upper sunlit cliff shelf
+    ctx.fillStyle = '#8d8677'
+    ctx.beginPath()
+    ctx.arc(-3, -3, r * 0.68, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Crossed wooden perch beams
+    ctx.strokeStyle = '#6b4724'
+    ctx.lineWidth = 4.5
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(-22, -10)
+    ctx.lineTo(22, 10)
+    ctx.moveTo(-20, 12)
+    ctx.lineTo(20, -12)
+    ctx.stroke()
+
+    // Woven twig cliffside nest & sky-eggs
+    ctx.fillStyle = '#7d5b34'
+    ctx.beginPath()
+    ctx.arc(0, 0, 15, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#4e3c22'
+    ctx.beginPath()
+    ctx.arc(0, 0, 10, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#e7f1ec'
+    ctx.beginPath()
+    ctx.ellipse(-4, -2, 3.6, 5, -0.3, 0, Math.PI * 2)
+    ctx.ellipse(4, 2, 3.6, 5, 0.3, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Faction wing-pennant
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.moveTo(14, -22)
+    ctx.lineTo(30, -16)
+    ctx.lineTo(14, -10)
+    ctx.closePath()
+    ctx.fill()
   } else {
-    // Grand stone colosseum Apex Arena for T-Rex
-    ctx.fillStyle = '#6f6a5f'
+    // Apex Arena: bone-arched volcanic crater colosseum
+    ctx.fillStyle = '#524b43'
+    ctx.strokeStyle = '#25211c'
+    ctx.lineWidth = 2.4
     ctx.beginPath()
     ctx.arc(0, 0, r, 0, Math.PI * 2)
     ctx.fill()
-    ctx.strokeStyle = '#2f2b24'
-    ctx.lineWidth = 2.4
     ctx.stroke()
-    ctx.fillStyle = '#a68754'
+
+    // Dark volcanic sand pit with subtle glowing magma fissures
+    const pit = ctx.createRadialGradient(0, 0, 4, 0, 0, r - 11)
+    pit.addColorStop(0, '#7c3318')
+    pit.addColorStop(0.55, '#593322')
+    pit.addColorStop(1, '#3b2820')
+    ctx.fillStyle = pit
     ctx.beginPath()
     ctx.arc(0, 0, r - 11, 0, Math.PI * 2)
     ctx.fill()
-    ctx.strokeStyle = color
-    ctx.lineWidth = 4
+
+    // Glowing ember cracks inside crater
+    ctx.strokeStyle = 'rgba(255, 138, 42, 0.72)'
+    ctx.lineWidth = 2
     ctx.beginPath()
-    ctx.arc(0, 0, r - 5, 0, Math.PI * 2)
+    ctx.moveTo(-14, -6)
+    ctx.lineTo(0, 2)
+    ctx.lineTo(15, -5)
+    ctx.moveTo(0, 2)
+    ctx.lineTo(-4, 16)
+    ctx.stroke()
+
+    // Massive curved ivory rib-bone arches around crater rim
+    ctx.strokeStyle = '#efe5c8'
+    ctx.lineWidth = 4.2
+    ctx.lineCap = 'round'
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.25
+      ctx.save()
+      ctx.rotate(a)
+      ctx.beginPath()
+      ctx.moveTo(r - 4, -8)
+      ctx.quadraticCurveTo(r - 18, 0, r - 4, 8)
+      ctx.stroke()
+      ctx.restore()
+    }
+
+    // Faction war-ring accent
+    ctx.strokeStyle = color
+    ctx.lineWidth = 3.2
+    ctx.beginPath()
+    ctx.arc(0, 0, r - 3, 0, Math.PI * 2)
     ctx.stroke()
   }
 
@@ -846,7 +975,45 @@ function drawForagerSprite(ctx, factionColor, phase, hit, carryType, carryAmount
   }
 }
 
-function drawPteranodonSprite(ctx, factionColor, phase, hit) {
+export function drawWaterRipples(ctx, time) {
+  ctx.save()
+  for (let i = 0; i < WATER_PONDS.length; i++) {
+    const p = WATER_PONDS[i]
+    const phase = (time * 0.45 + i * 0.37) % 1
+    const alpha = Math.sin(phase * Math.PI) * 0.32
+    ctx.strokeStyle = `rgba(235, 252, 246, ${alpha.toFixed(3)})`
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.ellipse(
+      p.x - p.rx * 0.12,
+      p.y - p.ry * 0.08,
+      p.rx * (0.28 + phase * 0.48),
+      p.ry * (0.28 + phase * 0.48),
+      0,
+      0.3,
+      2.6,
+    )
+    ctx.stroke()
+
+    // Second gentle sun sparkle shimmer
+    const glint = 0.25 + Math.sin(time * 2.8 + i * 1.9) * 0.18
+    ctx.fillStyle = `rgba(255, 252, 224, ${glint.toFixed(3)})`
+    ctx.beginPath()
+    ctx.ellipse(
+      p.x + Math.sin(time * 0.6 + i) * p.rx * 0.25,
+      p.y + Math.cos(time * 0.5 + i) * p.ry * 0.2,
+      6,
+      2.2,
+      -0.2,
+      0,
+      Math.PI * 2,
+    )
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+export function drawPteranodonSprite(ctx, factionColor, phase, hit) {
   const flap = Math.sin(phase) * 7
   // Wide leathery wings
   ctx.fillStyle = hit ? '#ffffff' : '#8c6943'
@@ -901,7 +1068,7 @@ function drawPteranodonSprite(ctx, factionColor, phase, hit) {
   ctx.fill()
 }
 
-function drawRaptorSprite(ctx, factionColor, phase, hit, isWild) {
+export function drawRaptorSprite(ctx, factionColor, phase, hit, isWild) {
   const tailWag = Math.sin(phase) * 4.5
   const legSwing = Math.sin(phase) * 3.5
 
@@ -966,7 +1133,7 @@ function drawRaptorSprite(ctx, factionColor, phase, hit, isWild) {
   ctx.fill()
 }
 
-function drawTrikeSprite(ctx, factionColor, phase, hit, isWild) {
+export function drawTrikeSprite(ctx, factionColor, phase, hit, isWild) {
   const step = Math.sin(phase) * 2.5
 
   // Sturdy legs
@@ -1046,7 +1213,7 @@ function drawTrikeSprite(ctx, factionColor, phase, hit, isWild) {
   ctx.stroke()
 }
 
-function drawTrexSprite(ctx, factionColor, phase, hit) {
+export function drawTrexSprite(ctx, factionColor, phase, hit) {
   const tailWag = Math.sin(phase * 0.8) * 5.5
   const stride = Math.sin(phase * 0.8) * 4
 
@@ -1152,13 +1319,45 @@ function drawEffect(ctx, fx) {
     ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2)
     ctx.stroke()
   } else if (fx.type === 'move_marker' || fx.type === 'attack_marker') {
-    const r = fx.type === 'attack_marker' ? 24 * (1 - t * 0.5) : 7 + 22 * t
+    // Double-ring animated ground click ping
+    const r1 = fx.type === 'attack_marker' ? 28 * (1 - t * 0.6) : 6 + 26 * t
+    const r2 = fx.type === 'attack_marker' ? 14 * (1 - t * 0.4) : 4 + 14 * t
     ctx.strokeStyle = fx.color
     ctx.globalAlpha = alpha
     ctx.lineWidth = 2.8
     ctx.beginPath()
-    ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2)
+    ctx.arc(fx.x, fx.y, r1, 0, Math.PI * 2)
     ctx.stroke()
+    ctx.globalAlpha = alpha * 0.65
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.arc(fx.x, fx.y, r2, 0, Math.PI * 2)
+    ctx.stroke()
+  } else if (fx.type === 'sparks') {
+    const count = fx.count || 6
+    ctx.strokeStyle = fx.color || '#fef08a'
+    ctx.globalAlpha = alpha
+    ctx.lineWidth = 2
+    ctx.lineCap = 'round'
+    for (let i = 0; i < count; i++) {
+      const a = (fx.seed || 0) + (i / count) * Math.PI * 2
+      const inner = 4 + t * 12
+      const outer = 9 + t * 22
+      ctx.beginPath()
+      ctx.moveTo(fx.x + Math.cos(a) * inner, fx.y + Math.sin(a) * inner)
+      ctx.lineTo(fx.x + Math.cos(a) * outer, fx.y + Math.sin(a) * outer)
+      ctx.stroke()
+    }
+  } else if (fx.type === 'float_text') {
+    const rise = t * 34
+    ctx.globalAlpha = Math.min(1, alpha * 1.4)
+    ctx.font = '700 13px Georgia, serif'
+    ctx.textAlign = 'center'
+    ctx.lineWidth = 3.2
+    ctx.strokeStyle = 'rgba(26, 18, 8, 0.92)'
+    ctx.strokeText(fx.text, fx.x, fx.y - rise)
+    ctx.fillStyle = fx.color || '#fef08a'
+    ctx.fillText(fx.text, fx.x, fx.y - rise)
   } else if (fx.type === 'spawn') {
     const r = fx.radius * (0.4 + t * 0.9)
     ctx.strokeStyle = fx.color
