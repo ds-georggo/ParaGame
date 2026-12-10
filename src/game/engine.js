@@ -94,9 +94,16 @@ export class GameEngine {
       if (startCamp) {
         const dirX = startCamp.x < WORLD_WIDTH / 2 ? 1 : -1
         const dirY = startCamp.y < WORLD_HEIGHT / 2 ? 1 : -1
-        this._createUnit(faction.id, 'forager', startCamp.x + dirX * 64, startCamp.y - dirY * 18, false)
+        const w1 = this._createUnit(faction.id, 'forager', startCamp.x + dirX * 64, startCamp.y - dirY * 18, false)
         this._createUnit(faction.id, 'forager', startCamp.x - dirX * 18, startCamp.y + dirY * 64, false)
         this._createUnit(faction.id, 'raptor', startCamp.x + dirX * 68, startCamp.y + dirY * 54, false)
+        // Put 1 starter Forager right to work on the nearest Food bush so harvesting is immediately visible
+        if (w1) {
+          const nearestFood = this.resources
+            .filter((r) => r.type === 'food' && r.amount > 0)
+            .sort((a, b) => Math.hypot(a.x - startCamp.x, a.y - startCamp.y) - Math.hypot(b.x - startCamp.x, b.y - startCamp.y))[0]
+          if (nearestFood) this.commandGather(faction.id, [w1.id], nearestFood.id)
+        }
       }
     }
 
@@ -286,6 +293,7 @@ export class GameEngine {
       targetUnitId: null,
       targetCampId: null,
       gatherNodeId: null,
+      lastGatherType: null,
       buildTargetId: null,
       carryType: null,
       carryAmount: 0,
@@ -401,6 +409,7 @@ export class GameEngine {
         u.orderType = 'gather'
         u.holdPosition = false
         u.gatherNodeId = node.id
+        u.lastGatherType = node.type
         u.buildTargetId = null
         u.targetUnitId = null
         u.targetCampId = null
@@ -696,9 +705,27 @@ export class GameEngine {
         }
       }
 
-      // Worker: Resource Gathering & Auto-Dropoff loop
+      // Worker: Resource Gathering & Auto-Continue Dropoff loop with soft separation
       if (unit.type === 'forager' && (unit.orderType === 'gather' || unit.orderType === 'return')) {
         const faction = this.getFaction(unit.factionId)
+        const computeWorkerSep = () => {
+          let sx = 0
+          let sy = 0
+          for (const other of this.units) {
+            if (other.id === unit.id || deadIds.has(other.id) || other.type !== 'forager') continue
+            const dx = unit.x - other.x
+            const dy = unit.y - other.y
+            const d = Math.hypot(dx, dy)
+            const minD = spec.radius * 2 + 5
+            if (d > 0.001 && d < minD) {
+              const push = ((minD - d) / minD) * 115
+              sx += (dx / d) * push
+              sy += (dy / d) * push
+            }
+          }
+          return { sx, sy }
+        }
+
         if (unit.orderType === 'return') {
           const drop = this._findNearestDropoff(unit.factionId, unit.x, unit.y)
           if (!drop) {
@@ -709,8 +736,8 @@ export class GameEngine {
             const dy = drop.y - unit.y
             const dist = Math.hypot(dx, dy) || 0.001
             unit.angle = Math.atan2(dy, dx)
-            if (dist <= drop.radius + 22) {
-              // Deposit carried resources
+            if (dist <= drop.radius + 26) {
+              const depositedType = unit.carryType || unit.lastGatherType
               if (faction && unit.carryType && unit.carryAmount > 0) {
                 const deposited = Math.round(unit.carryAmount)
                 faction[unit.carryType] += unit.carryAmount
@@ -730,19 +757,33 @@ export class GameEngine {
               }
               unit.carryAmount = 0
               unit.carryType = null
-              // Return to same resource node (or nearest same type)
-              const node = this.resources.find((r) => r.id === unit.gatherNodeId && r.amount > 0)
-              if (node) {
+              // Auto-continue to same node, or seamlessly pick nearest remaining node of the same resource type
+              let nextNode = this.resources.find((r) => r.id === unit.gatherNodeId && r.amount > 0)
+              if (!nextNode && depositedType) {
+                nextNode = this.resources
+                  .filter((r) => r.amount > 0 && r.type === depositedType)
+                  .sort((a, b) => Math.hypot(a.x - unit.x, a.y - unit.y) - Math.hypot(b.x - unit.x, b.y - unit.y))[0]
+              }
+              if (nextNode) {
+                unit.gatherNodeId = nextNode.id
+                unit.lastGatherType = nextNode.type
                 unit.orderType = 'gather'
-                unit.targetX = node.x
-                unit.targetY = node.y
+                unit.targetX = nextNode.x
+                unit.targetY = nextNode.y
               } else {
                 unit.orderType = null
                 unit.hasOrder = false
                 unit.gatherNodeId = null
               }
             } else {
-              this._stepUnitPosition(unit, (dx / dist) * spec.speed, (dy / dist) * spec.speed, spec, dt)
+              const { sx, sy } = computeWorkerSep()
+              this._stepUnitPosition(
+                unit,
+                (dx / dist) * spec.speed + sx * 0.45,
+                (dy / dist) * spec.speed + sy * 0.45,
+                spec,
+                dt,
+              )
             }
           }
           continue
@@ -751,15 +792,13 @@ export class GameEngine {
         if (unit.orderType === 'gather') {
           let node = this.resources.find((r) => r.id === unit.gatherNodeId && r.amount > 0)
           if (!node) {
-            // Find nearby remaining node of same resource type if depleted
-            const prevType = unit.carryType
+            const wantedType = unit.lastGatherType || unit.carryType
             node = this.resources
-              .filter((r) => r.amount > 0 && (!prevType || r.type === prevType))
+              .filter((r) => r.amount > 0 && (!wantedType || r.type === wantedType))
               .sort((a, b) => Math.hypot(a.x - unit.x, a.y - unit.y) - Math.hypot(b.x - unit.x, b.y - unit.y))[0]
-            if (node && Math.hypot(node.x - unit.x, node.y - unit.y) < 420) {
+            if (node) {
               unit.gatherNodeId = node.id
-            } else {
-              node = null
+              unit.lastGatherType = node.type
             }
           }
           if (!node) {
@@ -775,9 +814,15 @@ export class GameEngine {
             const dy = node.y - unit.y
             const dist = Math.hypot(dx, dy) || 0.001
             unit.angle = Math.atan2(dy, dx)
-            if (dist <= node.radius + 18) {
+            const { sx, sy } = computeWorkerSep()
+            if (dist <= node.radius + 26) {
+              // Fan out smoothly around the resource node while harvesting so workers never clump/stick
+              if (Math.hypot(sx, sy) > 8) {
+                this._stepUnitPosition(unit, sx * 0.35, sy * 0.35, spec, dt, false)
+              }
               if (unit.carryType && unit.carryType !== node.type) unit.carryAmount = 0
               unit.carryType = node.type
+              unit.lastGatherType = node.type
               const harvested = Math.min(
                 node.amount,
                 spec.gatherRate * dt,
@@ -790,7 +835,13 @@ export class GameEngine {
                 unit.orderType = 'return'
               }
             } else {
-              this._stepUnitPosition(unit, (dx / dist) * spec.speed, (dy / dist) * spec.speed, spec, dt)
+              this._stepUnitPosition(
+                unit,
+                (dx / dist) * spec.speed + sx * 0.55,
+                (dy / dist) * spec.speed + sy * 0.55,
+                spec,
+                dt,
+              )
             }
           }
           continue
@@ -1383,6 +1434,15 @@ export class GameEngine {
       const completedBuildings = this.buildings
         .filter((b) => b.factionId === f.id && b.completed)
         .map((b) => b.type)
+      const idleForagers = this.units.filter(
+        (u) =>
+          u.factionId === f.id &&
+          u.type === 'forager' &&
+          !u.hasOrder &&
+          u.orderType !== 'gather' &&
+          u.orderType !== 'return' &&
+          u.orderType !== 'build',
+      ).length
       return {
         id: f.id,
         name: f.name,
@@ -1395,6 +1455,7 @@ export class GameEngine {
         amberIncome: this.getFactionAmberIncome(f.id),
         supplyUsed: this.getFactionSupplyUsed(f.id),
         supplyCap: this.getFactionSupplyCap(f.id),
+        idleForagers,
         epoch: getEpochForCamps(campsOwned),
         unlockedBuildings: [...new Set(completedBuildings)],
         campsOwned,

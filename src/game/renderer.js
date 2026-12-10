@@ -45,6 +45,7 @@ export function renderGame({
   fog,
   engine,
   selectedUnitIds,
+  previewUnitIds,
   selectedCampId,
   selectedBuildingId,
   dragBox,
@@ -66,10 +67,13 @@ export function renderGame({
   drawWaterRipples(ctx, engine.time)
 
   // 2. Gatherable Resource Nodes (Food berry bushes, Wood trees, Stone outcrops)
+  const hasSelectedForager = engine.units.some(
+    (u) => selectedUnitIds.has(u.id) && u.type === 'forager',
+  )
   for (const res of engine.resources || []) {
     if (res.amount <= 0) continue
     if (!fog.isExplored(res.x, res.y)) continue
-    drawResourceNode(ctx, res)
+    drawResourceNode(ctx, res, hasSelectedForager, engine.time)
   }
 
   // 3. Dotted territory rings & woven Dinosaur Nests (shown if explored or owned)
@@ -144,7 +148,8 @@ export function renderGame({
       return fa !== fb ? fa - fb : a.y - b.y
     })
   for (const unit of visibleUnits) {
-    drawDinosaur(ctx, unit, engine, selectedUnitIds.has(unit.id))
+    const isSel = selectedUnitIds.has(unit.id) || Boolean(previewUnitIds?.has(unit.id))
+    drawDinosaur(ctx, unit, engine, isSel)
   }
 
   // 9. Foreground combat effects (bites, hit sparks, death dust, floating resource popups)
@@ -643,12 +648,29 @@ function drawDinosaur(ctx, unit, engine, isSelected) {
   ctx.restore()
 }
 
-function drawResourceNode(ctx, res) {
-  const ratio = Math.max(0.25, res.amount / res.maxAmount)
+function drawResourceNode(ctx, res, highlightForWorker = false, time = 0) {
+  const ratio = Math.max(0.32, res.amount / res.maxAmount)
+  const accent = res.type === 'food' ? '#dc2626' : res.type === 'wood' ? '#65a30d' : '#cbd5e1'
+  const label = res.type === 'food' ? 'Food' : res.type === 'wood' ? 'Wood' : 'Stone'
+
   ctx.save()
   ctx.translate(res.x, res.y)
 
-  ctx.fillStyle = 'rgba(20, 28, 12, 0.3)'
+  // Soft harvestable indicator ring when a Forager is selected so player immediately sees what to right-click
+  if (highlightForWorker) {
+    const pulse = 1 + Math.sin(time * 5 + res.x * 0.01) * 0.07
+    ctx.save()
+    ctx.strokeStyle = accent
+    ctx.globalAlpha = 0.72
+    ctx.lineWidth = 2.2
+    ctx.setLineDash([5, 5])
+    ctx.beginPath()
+    ctx.arc(0, 0, (res.radius + 9) * pulse, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  ctx.fillStyle = 'rgba(20, 28, 12, 0.34)'
   ctx.beginPath()
   ctx.ellipse(4, 5, res.radius * ratio, res.radius * 0.78 * ratio, 0, 0, Math.PI * 2)
   ctx.fill()
@@ -664,11 +686,11 @@ function drawResourceNode(ctx, res) {
     ctx.strokeStyle = '#243c19'
     ctx.lineWidth = 1.4
     ctx.stroke()
-    ctx.fillStyle = '#dc2626'
-    const berries = [[-7, -5], [5, -6], [8, 2], [-3, 6], [1, -1]]
+    ctx.fillStyle = '#ef4444'
+    const berries = [[-7, -5], [5, -6], [8, 2], [-3, 6], [1, -1], [-1, -7]]
     for (const [bx, by] of berries) {
       ctx.beginPath()
-      ctx.arc(bx * ratio, by * ratio, 2.8, 0, Math.PI * 2)
+      ctx.arc(bx * ratio, by * ratio, 3.1, 0, Math.PI * 2)
       ctx.fill()
     }
   } else if (res.type === 'wood') {
@@ -690,7 +712,7 @@ function drawResourceNode(ctx, res) {
     ctx.fill()
   } else {
     // Quarriable pale limestone rock outcrop
-    ctx.fillStyle = '#9b968a'
+    ctx.fillStyle = '#a8a296'
     ctx.strokeStyle = '#47443d'
     ctx.lineWidth = 1.6
     ctx.beginPath()
@@ -703,7 +725,7 @@ function drawResourceNode(ctx, res) {
     ctx.closePath()
     ctx.fill()
     ctx.stroke()
-    ctx.fillStyle = 'rgba(244, 240, 226, 0.45)'
+    ctx.fillStyle = 'rgba(250, 246, 234, 0.55)'
     ctx.beginPath()
     ctx.moveTo(-12 * ratio, -4 * ratio)
     ctx.lineTo(-5 * ratio, -12 * ratio)
@@ -712,6 +734,24 @@ function drawResourceNode(ctx, res) {
     ctx.closePath()
     ctx.fill()
   }
+
+  // Clear parchment resource badge showing resource type + remaining amount
+  const text = `${label} ${Math.ceil(res.amount)}`
+  ctx.font = '700 10px Georgia, serif'
+  ctx.textAlign = 'center'
+  const tw = ctx.measureText(text).width + 16
+  ctx.fillStyle = 'rgba(241, 228, 198, 0.88)'
+  ctx.strokeStyle = accent
+  ctx.lineWidth = 1.3
+  roundRect(ctx, -tw / 2, res.radius + 3, tw, 15, 4)
+  ctx.fill()
+  ctx.stroke()
+  ctx.fillStyle = accent
+  ctx.beginPath()
+  ctx.arc(-tw / 2 + 6, res.radius + 10.5, 3, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = '#2b1f12'
+  ctx.fillText(text, 4, res.radius + 14)
 
   ctx.restore()
 }
@@ -966,12 +1006,34 @@ function drawForagerSprite(ctx, factionColor, phase, hit, carryType, carryAmount
   ctx.fillStyle = factionColor
   ctx.fillRect(-3, -3.2, 6, 6.4)
 
-  // Carried resource bundle in jaws!
+  // Carried resource bundle in jaws (clearly visible on returning Foragers!)
   if (carryAmount > 0 && carryType) {
-    ctx.fillStyle = carryType === 'food' ? '#dc2626' : carryType === 'wood' ? '#78350f' : '#d6d3d1'
-    ctx.beginPath()
-    ctx.arc(13, 0, 3.4, 0, Math.PI * 2)
-    ctx.fill()
+    if (carryType === 'food') {
+      ctx.fillStyle = '#ef4444'
+      ctx.strokeStyle = '#450a0a'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.arc(14, -1.5, 3.2, 0, Math.PI * 2)
+      ctx.arc(15.5, 2, 2.8, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+    } else if (carryType === 'wood') {
+      ctx.fillStyle = '#8b5a2b'
+      ctx.strokeStyle = '#3b2109'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.roundRect(11, -4.5, 6.5, 9, 2)
+      ctx.fill()
+      ctx.stroke()
+    } else {
+      ctx.fillStyle = '#e5e7eb'
+      ctx.strokeStyle = '#374151'
+      ctx.lineWidth = 1
+      ctx.beginPath()
+      ctx.arc(14.5, 0, 4.2, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+    }
   }
 }
 
