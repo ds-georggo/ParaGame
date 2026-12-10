@@ -1,8 +1,11 @@
 import {
+  BUILDING_TYPES,
   CAMP_CAPTURE_RADIUS,
   DOMINATION_THRESHOLD,
   UNIT_TYPES,
   WILD_FACTION_ID,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
 } from './constants.js'
 
 export class BotController {
@@ -23,7 +26,7 @@ export class BotController {
         this.timers.set(faction.id, next)
         continue
       }
-      this.timers.set(faction.id, 0.8 + Math.random() * 0.45)
+      this.timers.set(faction.id, 0.85 + Math.random() * 0.45)
       this.thinkForFaction(engine, faction)
     }
   }
@@ -31,9 +34,17 @@ export class BotController {
   thinkForFaction(engine, faction) {
     const ownedCamps = engine.camps.filter((c) => c.ownerId === faction.id)
     const myUnits = engine.units.filter((u) => u.factionId === faction.id)
+    const myWorkers = myUnits.filter((u) => u.type === 'forager')
+    const myArmy = myUnits.filter((u) => u.type !== 'forager')
     const enemyUnits = engine.units.filter(
       (u) => u.factionId !== faction.id && u.factionId !== WILD_FACTION_ID,
     )
+
+    // 1. Assign idle Foragers to gather Food, Wood, or Stone
+    if (ownedCamps.length > 0) {
+      this.manageWorkers(engine, faction, ownedCamps[0], myWorkers)
+      this.tryConstructTechBuildings(engine, faction, ownedCamps[0], myWorkers)
+    }
 
     const leader = this.findThreatLeader(engine, faction.id)
     const urgentDominationThreat =
@@ -41,32 +52,32 @@ export class BotController {
       (leader.campCount >= Math.ceil(engine.camps.length * DOMINATION_THRESHOLD) ||
         leader.campCount >= 6)
 
-    // 1. Queue balanced dinosaur squads at owned camps
+    // 2. Train Foragers & combat dinosaurs (respecting tech tree unlocks!)
     const supplyCap = engine.getFactionSupplyCap(faction.id)
-    const pendingInQueues = ownedCamps.reduce((sum, c) => sum + c.queue.length, 0)
-    if (ownedCamps.length > 0 && myUnits.length + pendingInQueues < Math.min(26, supplyCap)) {
-      this.tryQueueUnit(engine, faction, ownedCamps, myUnits, urgentDominationThreat)
+    const supplyUsed = engine.getFactionSupplyUsed(faction.id)
+    if (ownedCamps.length > 0 && supplyUsed < Math.min(30, supplyCap)) {
+      this.tryQueueUnit(engine, faction, ownedCamps, myWorkers, myArmy, urgentDominationThreat)
     }
 
-    if (myUnits.length === 0) return
+    if (myArmy.length === 0) return
 
-    // 2. Defend threatened owned camps
+    // 3. Defend threatened owned camps
     const threatenedCamp = ownedCamps.find((camp) =>
       enemyUnits.some(
-        (eu) => Math.hypot(eu.x - camp.x, eu.y - camp.y) < CAMP_CAPTURE_RADIUS + 110,
+        (eu) => Math.hypot(eu.x - camp.x, eu.y - camp.y) < CAMP_CAPTURE_RADIUS + 120,
       ),
     )
 
-    const availableUnits = myUnits.filter(
+    const availableArmy = myArmy.filter(
       (u) =>
         !u.hasOrder ||
         (u.orderType === 'camp' && this.isCampAlreadyOwned(engine, u.targetCampId, faction.id)),
     )
 
     if (threatenedCamp && !urgentDominationThreat) {
-      const defenders = myUnits
-        .filter((u) => Math.hypot(u.x - threatenedCamp.x, u.y - threatenedCamp.y) < 920)
-        .slice(0, Math.max(4, Math.ceil(myUnits.length * 0.55)))
+      const defenders = myArmy
+        .filter((u) => Math.hypot(u.x - threatenedCamp.x, u.y - threatenedCamp.y) < 960)
+        .slice(0, Math.max(4, Math.ceil(myArmy.length * 0.55)))
       if (defenders.length > 0) {
         engine.commandMoveOrAttack(
           faction.id,
@@ -80,11 +91,11 @@ export class BotController {
       }
     }
 
-    // 3. Anti-domination coalition against leading rival
+    // 4. Anti-domination coalition against leading player
     if (urgentDominationThreat && leader) {
       const leaderCamps = engine.camps.filter((c) => c.ownerId === leader.factionId)
-      if (leaderCamps.length > 0 && myUnits.length >= 2) {
-        const rallyUnits = availableUnits.length >= 2 ? availableUnits : myUnits
+      if (leaderCamps.length > 0 && myArmy.length >= 2) {
+        const rallyUnits = availableArmy.length >= 2 ? availableArmy : myArmy
         const avgPos = this.averagePos(rallyUnits)
         let bestCamp = leaderCamps[0]
         let bestDist = Infinity
@@ -108,55 +119,33 @@ export class BotController {
       }
     }
 
-    if (availableUnits.length === 0) return
+    if (availableArmy.length === 0) return
 
-    // 4. Expand to neutral nests (send squads strong enough to clear feral guards)
+    // 5. Expand to neutral nests (send squads strong enough to beat feral guards)
     const neutralCamps = engine.camps.filter((c) => c.ownerId === null)
     const enemyCamps = engine.camps.filter(
       (c) => c.ownerId !== null && c.ownerId !== faction.id,
     )
-    const avgPos = this.averagePos(availableUnits)
+    const avgPos = this.averagePos(availableArmy)
 
-    if (neutralCamps.length > 0 && availableUnits.length >= 2) {
+    if (neutralCamps.length > 0 && availableArmy.length >= 2) {
       const sortedNeutral = [...neutralCamps].sort(
         (a, b) => Math.hypot(a.x - avgPos.x, a.y - avgPos.y) - Math.hypot(b.x - avgPos.x, b.y - avgPos.y),
       )
-      if (availableUnits.length >= 6 && sortedNeutral.length >= 2) {
-        const half = Math.ceil(availableUnits.length / 2)
-        engine.commandMoveOrAttack(
-          faction.id,
-          availableUnits.slice(0, half).map((u) => u.id),
-          sortedNeutral[0].x,
-          sortedNeutral[0].y,
-          null,
-          sortedNeutral[0].id,
-          'attack_move',
-        )
-        engine.commandMoveOrAttack(
-          faction.id,
-          availableUnits.slice(half).map((u) => u.id),
-          sortedNeutral[1].x,
-          sortedNeutral[1].y,
-          null,
-          sortedNeutral[1].id,
-          'attack_move',
-        )
-      } else {
-        const target = sortedNeutral[0]
-        engine.commandMoveOrAttack(
-          faction.id,
-          availableUnits.map((u) => u.id),
-          target.x,
-          target.y,
-          null,
-          target.id,
-          'attack_move',
-        )
-      }
+      const target = sortedNeutral[0]
+      engine.commandMoveOrAttack(
+        faction.id,
+        availableArmy.map((u) => u.id),
+        target.x,
+        target.y,
+        null,
+        target.id,
+        'attack_move',
+      )
       return
     }
 
-    if (enemyCamps.length > 0 && (availableUnits.length >= 3 || ownedCamps.length === 0)) {
+    if (enemyCamps.length > 0 && (availableArmy.length >= 3 || ownedCamps.length === 0)) {
       const scored = enemyCamps
         .map((camp) => {
           const dist = Math.hypot(camp.x - avgPos.x, camp.y - avgPos.y)
@@ -171,7 +160,7 @@ export class BotController {
       const target = scored[0].camp
       engine.commandMoveOrAttack(
         faction.id,
-        availableUnits.map((u) => u.id),
+        availableArmy.map((u) => u.id),
         target.x,
         target.y,
         null,
@@ -181,41 +170,101 @@ export class BotController {
     }
   }
 
-  tryQueueUnit(engine, faction, ownedCamps, myUnits, urgentThreat) {
-    const raptors = myUnits.filter((u) => u.type === 'raptor').length
-    const trikes = myUnits.filter((u) => u.type === 'trike').length
-    const rexes = myUnits.filter((u) => u.type === 'trex').length
-
-    let desired = 'raptor'
-    if (
-      ownedCamps.length >= 3 &&
-      rexes < Math.max(1, Math.floor(myUnits.length / 6)) &&
-      faction.amber >= UNIT_TYPES.trex.cost * 0.72 &&
-      faction.meat >= UNIT_TYPES.trex.meatCost * 0.72
-    ) {
-      desired = 'trex'
-    } else if (raptors >= 2 && trikes < Math.ceil(raptors / 2.2)) {
-      desired = 'trike'
-    } else if (
-      urgentThreat &&
-      faction.amber >= UNIT_TYPES.trex.cost &&
-      faction.meat >= UNIT_TYPES.trex.meatCost
-    ) {
-      desired = 'trex'
+  manageWorkers(engine, faction, homeCamp, workers) {
+    // Balance workers across Food, Wood, and Stone based on current need
+    const counts = { food: 0, wood: 0, stone: 0 }
+    for (const w of workers) {
+      if (w.gatherNodeId) {
+        const n = engine.resources.find((r) => r.id === w.gatherNodeId && r.amount > 0)
+        if (n) counts[n.type] += 1
+      }
     }
 
-    const spec = UNIT_TYPES[desired]
-    if (faction.amber < spec.cost || faction.meat < spec.meatCost) {
-      if (
-        urgentThreat &&
-        faction.amber >= UNIT_TYPES.raptor.cost &&
-        faction.meat >= UNIT_TYPES.raptor.meatCost &&
-        myUnits.length < 4
-      ) {
-        desired = 'raptor'
-      } else {
-        return
+    for (const w of workers) {
+      if (w.orderType === 'gather' || w.orderType === 'return' || w.orderType === 'build') continue
+      // Pick scarcest resource type
+      let wantType = 'food'
+      if (counts.wood <= counts.food && faction.wood < 180) wantType = 'wood'
+      else if (counts.stone < counts.wood && faction.stone < 160) wantType = 'stone'
+      else if (faction.food > 220 && counts.wood < 2) wantType = 'wood'
+
+      const candidates = engine.resources
+        .filter((r) => r.amount > 0 && r.type === wantType)
+        .sort((a, b) => Math.hypot(a.x - homeCamp.x, a.y - homeCamp.y) - Math.hypot(b.x - homeCamp.x, b.y - homeCamp.y))
+
+      const fallback = candidates[0] || engine.resources.find((r) => r.amount > 0)
+      if (fallback) {
+        engine.commandGather(faction.id, [w.id], fallback.id)
+        counts[fallback.type] += 1
       }
+    }
+  }
+
+  tryConstructTechBuildings(engine, faction, homeCamp, workers) {
+    if (workers.length === 0) return
+    const buildOrder = ['enclosure', 'roost', 'arena']
+    for (const bType of buildOrder) {
+      const exists = engine.buildings.some((b) => b.factionId === faction.id && b.type === bType)
+      if (exists) continue
+      const spec = BUILDING_TYPES[bType]
+      if (
+        faction.wood >= spec.woodCost &&
+        faction.stone >= spec.stoneCost &&
+        faction.amber >= spec.amberCost
+      ) {
+        // Find a valid build spot near home nest
+        const dirX = homeCamp.x < WORLD_WIDTH / 2 ? 1 : -1
+        const dirY = homeCamp.y < WORLD_HEIGHT / 2 ? 1 : -1
+        const offsets = [
+          [110 * dirX, 20 * dirY],
+          [20 * dirX, 120 * dirY],
+          [135 * dirX, 115 * dirY],
+          [175 * dirX, 45 * dirY],
+          [60 * dirX, 175 * dirY],
+        ]
+        for (const [ox, oy] of offsets) {
+          const bx = homeCamp.x + ox
+          const by = homeCamp.y + oy
+          if (engine.canPlaceBuilding(faction.id, bType, bx, by)) {
+            engine.placeBuilding(faction.id, bType, bx, by, workers[0].id)
+            return
+          }
+        }
+      }
+      // Build one at a time in tech progression order
+      break
+    }
+  }
+
+  tryQueueUnit(engine, faction, ownedCamps, myWorkers, myArmy, urgentThreat) {
+    // Keep 3-4 Forager workers harvesting
+    if (myWorkers.length < 3 && engine.canAffordUnit(faction, 'forager')) {
+      engine.queueUnit(faction.id, 'forager', ownedCamps[0].id)
+      return
+    }
+
+    const hasEnclosure = engine.hasCompletedBuilding(faction.id, 'enclosure')
+    const hasRoost = engine.hasCompletedBuilding(faction.id, 'roost')
+    const hasArena = engine.hasCompletedBuilding(faction.id, 'arena')
+
+    const raptors = myArmy.filter((u) => u.type === 'raptor').length
+    const trikes = myArmy.filter((u) => u.type === 'triceratops').length
+    const pteras = myArmy.filter((u) => u.type === 'pteranodon').length
+    const rexes = myArmy.filter((u) => u.type === 'trex').length
+
+    let desired = 'raptor'
+    if (hasArena && rexes < Math.max(1, Math.floor(myArmy.length / 5)) && engine.canAffordUnit(faction, 'trex')) {
+      desired = 'trex'
+    } else if (hasRoost && pteras < Math.max(2, Math.floor(myArmy.length / 3)) && engine.canAffordUnit(faction, 'pteranodon')) {
+      desired = 'pteranodon'
+    } else if (hasEnclosure && trikes < Math.ceil((raptors + 1) / 2) && engine.canAffordUnit(faction, 'triceratops')) {
+      desired = 'triceratops'
+    } else if (!engine.canAffordUnit(faction, 'raptor')) {
+      return
+    }
+
+    if (urgentThreat && hasArena && engine.canAffordUnit(faction, 'trex')) {
+      desired = 'trex'
     }
 
     const readyCamps = ownedCamps.filter((c) => c.queue.length < 2)

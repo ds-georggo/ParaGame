@@ -1,4 +1,4 @@
-import { CAMP_LAYOUT, WORLD_HEIGHT, WORLD_WIDTH } from './constants.js'
+import { CAMP_LAYOUT, WATER_PONDS, WORLD_HEIGHT, WORLD_WIDTH } from './constants.js'
 
 function mulberry32(seed) {
   let a = seed >>> 0
@@ -69,15 +69,7 @@ export function createTerrainCanvas(seed = 1337) {
   }
 
   // 4. Warm prehistoric watering holes, rivers & mud flats (kept outside nests)
-  const ponds = [
-    { x: 1400, y: 1000, rx: 145, ry: 78, rot: -0.22 },
-    { x: 960, y: 470, rx: 105, ry: 58, rot: 0.35 },
-    { x: 1840, y: 1520, rx: 112, ry: 60, rot: -0.4 },
-    { x: 930, y: 1510, rx: 98, ry: 54, rot: 0.2 },
-    { x: 1860, y: 485, rx: 92, ry: 50, rot: -0.3 },
-    { x: 255, y: 1000, rx: 85, ry: 120, rot: 0.08 },
-    { x: 2545, y: 1000, rx: 85, ry: 120, rot: -0.08 },
-  ]
+  const ponds = WATER_PONDS.map((p) => ({ ...p, rot: 0 }))
   for (const p of ponds) {
     ctx.save()
     ctx.translate(p.x, p.y)

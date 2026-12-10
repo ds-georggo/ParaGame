@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { BOT_NAMES, NEON_COLORS, UNIT_LIST } from '../game/constants'
+import { BOT_NAMES, BUILDING_TYPES, NEON_COLORS, UNIT_LIST } from '../game/constants'
 import {
   buildInviteLink,
   createRoomChannel,
@@ -391,7 +391,11 @@ export function Lobby({ clientId, onStartMatch }) {
                       <strong>
                         [{u.hotkey}] {u.name}
                       </strong>
-                      <span className="amber-cost">{u.cost} Amber</span>
+                      <span className="amber-cost">
+                        {u.requiresBuilding
+                          ? `Needs ${BUILDING_TYPES[u.requiresBuilding].shortName}`
+                          : 'Available at start'}
+                      </span>
                     </div>
                     <span className="legend-role">{u.role}</span>
                   </div>
@@ -401,13 +405,13 @@ export function Lobby({ clientId, onStartMatch }) {
 
             <ul className="controls-list">
               <li>
-                <strong>Left-Click & Drag:</strong> Box-select your dinosaurs (click owned camp to set spawn point)
+                <strong>Left-Click & Drag:</strong> Box-select dinosaurs • Click a Nest to set the production camp
               </li>
               <li>
-                <strong>Right-Click:</strong> Move, capture neutral/enemy camps (4s), or focus-attack enemies
+                <strong>Right-Click:</strong> Move, attack, capture camps (4s), or send Foragers to gather Food / Wood / Stone
               </li>
               <li>
-                <strong>Space:</strong> Select All Army • <strong>1 / 2 / 3:</strong> Spawn Dinosaurs
+                <strong>Space:</strong> Select All Army • <strong>Q W E F T:</strong> Train • <strong>Z X C:</strong> Build • <strong>Arrows / Screen Edge / Wheel:</strong> Camera
               </li>
               <li>
                 <strong>Victory:</strong> Hold <strong>80% of all camps (8/10)</strong> for <strong>15 seconds</strong>!

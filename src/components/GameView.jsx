@@ -1,165 +1,218 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { soundEngine } from '../game/audio'
 import {
+  BUILDING_LIST,
+  BUILDING_TYPES,
   CAMP_CAPTURE_RADIUS,
   DOMINATION_THRESHOLD,
-  MAX_UNITS_PER_FACTION,
   UNIT_LIST,
   UNIT_TYPES,
+  WILD_FACTION_ID,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
 } from '../game/constants'
 import { GameEngine } from '../game/engine'
-import { computeViewportTransform, renderGame, screenToWorld } from '../game/renderer'
+import { FogOfWar } from '../game/fog'
+import { clampCamera, renderGame, renderMinimap, screenToWorld } from '../game/renderer'
 import { createTerrainCanvas } from '../game/terrain'
 import { createRoomChannel, supabase } from '../lib/supabase'
 import { DinoIcon } from './DinoIcons'
 
+const MINI_W = 210
+const MINI_H = 150
+
+function applyCommand(engine, c) {
+  switch (c.k) {
+    case 'move':
+      engine.commandMoveOrAttack(c.f, c.ids, c.x, c.y, c.tu ?? null, c.tc ?? null, c.ot ?? null)
+      return true
+    case 'queue':
+      return engine.queueUnit(c.f, c.type, c.camp)
+    case 'gather':
+      engine.commandGather(c.f, c.ids, c.node)
+      return true
+    case 'build':
+      return Boolean(engine.placeBuilding(c.f, c.type, c.x, c.y, c.ids?.[0] ?? null))
+    case 'assist':
+      engine.commandBuild(c.f, c.ids, c.bid)
+      return true
+    case 'stop':
+      engine.commandStop(c.f, c.ids)
+      return true
+    case 'hold':
+      engine.commandHoldPosition(c.f, c.ids)
+      return true
+    case 'rally':
+      return engine.setRallyPoint(c.f, c.camp, c.x, c.y)
+    default:
+      return false
+  }
+}
+
+function formatTime(sec) {
+  const m = Math.floor(sec / 60)
+  const s = Math.floor(sec % 60)
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
 export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) {
   const canvasRef = useRef(null)
+  const miniRef = useRef(null)
   const engineRef = useRef(null)
+  const fogRef = useRef(null)
   const channelRef = useRef(null)
+  const cameraRef = useRef({ x: WORLD_WIDTH / 2, y: WORLD_HEIGHT / 2, zoom: 0.8 })
+  const keysRef = useRef(new Set())
+  const mouseRef = useRef({ x: 0, y: 0, inside: false })
   const selectedIdsRef = useRef(new Set())
-  const selectedSpawnCampRef = useRef(null)
+  const selectedCampRef = useRef(null)
+  const selectedBuildingRef = useRef(null)
+  const prodCampRef = useRef(null)
   const dragBoxRef = useRef({ active: false, startX: 0, startY: 0, endX: 0, endY: 0 })
   const hoverCampRef = useRef(null)
-  const transformRef = useRef({ scale: 1, offsetX: 0, offsetY: 0 })
+  const modeRef = useRef(null)
+  const ghostRef = useRef(null)
+  const groupsRef = useRef({ 1: [], 2: [], 3: [] })
 
-  const isAuthority =
-    matchConfig.mode === 'singleplayer' || matchConfig.hostClientId === clientId
+  const localId = matchConfig.localFactionId
+  const isAuthority = matchConfig.mode === 'singleplayer' || matchConfig.hostClientId === clientId
 
   const [hud, setHud] = useState(null)
-  const [selectedCount, setSelectedCount] = useState(0)
-  const [spawnCampId, setSpawnCampId] = useState(null)
+  const [mode, setMode] = useState(null)
   const [muted, setMuted] = useState(soundEngine.isMuted())
   const [netConnected, setNetConnected] = useState(matchConfig.mode === 'singleplayer')
+  const [, setSelVersion] = useState(0)
 
-  // Helper to broadcast multiplayer commands over Supabase Realtime
   const broadcastEvent = useCallback((event, payload) => {
     if (!channelRef.current) return
-    channelRef.current.send({
-      type: 'broadcast',
-      event,
-      payload,
-    })
+    channelRef.current.send({ type: 'broadcast', event, payload })
   }, [])
 
-  // Initialize Engine, Terrain, Animation Loop, and Supabase Realtime Broadcast Sync
+  const setModeBoth = useCallback((m) => {
+    modeRef.current = m
+    if (!m || !m.startsWith('build:')) ghostRef.current = null
+    setMode(m)
+  }, [])
+
+  const dispatch = useCallback(
+    (cmd) => {
+      const engine = engineRef.current
+      if (!engine || engine.matchOver) return false
+      const ok = applyCommand(engine, cmd)
+      if (ok && matchConfig.mode === 'multiplayer') broadcastEvent('cmd', cmd)
+      return ok
+    },
+    [matchConfig.mode, broadcastEvent],
+  )
+
+  const refreshSel = useCallback(() => setSelVersion((v) => v + 1), [])
+
+  const setSelection = useCallback(
+    (ids, campId = null, buildingId = null) => {
+      selectedIdsRef.current = new Set(ids)
+      selectedCampRef.current = campId
+      selectedBuildingRef.current = buildingId
+      if (campId !== null) prodCampRef.current = campId
+      refreshSel()
+    },
+    [refreshSel],
+  )
+
+  const getProdCamp = useCallback(() => {
+    const engine = engineRef.current
+    if (!engine) return null
+    return (
+      engine.camps.find((c) => c.id === prodCampRef.current && c.ownerId === localId) ||
+      engine.camps.find((c) => c.ownerId === localId) ||
+      null
+    )
+  }, [localId])
+
   useEffect(() => {
     const terrainCanvas = createTerrainCanvas(matchConfig.seed || 1337)
+    const fog = new FogOfWar()
+    fogRef.current = fog
+
     const engine = new GameEngine({
       factions: matchConfig.factions,
-      localFactionId: matchConfig.localFactionId,
+      localFactionId: localId,
       isAuthority,
       callbacks: {
         onSpawn: (unitType, factionId) => {
-          if (factionId === matchConfig.localFactionId || unitType === 'trex') {
-            soundEngine.playSpawn(unitType)
-          }
+          if (factionId === localId || unitType === 'trex') soundEngine.playSpawn(unitType)
         },
-        onAttack: (isApex) => {
-          soundEngine.playChomp(isApex)
-        },
+        onAttack: (isApex) => soundEngine.playChomp(isApex),
         onCampCaptured: (campId, ownerId) => {
-          soundEngine.playCampCaptured(ownerId === matchConfig.localFactionId)
+          soundEngine.playCampCaptured(ownerId === localId)
           if (isAuthority && matchConfig.mode === 'multiplayer') {
             broadcastEvent('camp_captured', { campId, ownerId })
           }
         },
-        onDominationAlarm: (secondsLeft) => {
-          soundEngine.playDominationAlarm(secondsLeft)
-        },
+        onDominationAlarm: (secondsLeft) => soundEngine.playDominationAlarm(secondsLeft),
         onMatchEnd: (winnerId, reason) => {
-          soundEngine.playMatchEnd(winnerId === matchConfig.localFactionId)
+          soundEngine.playMatchEnd(winnerId === localId)
           if (isAuthority && matchConfig.mode === 'multiplayer') {
             broadcastEvent('match_over', { winnerId, reason, snapshot: engine.exportSnapshot() })
           }
         },
       },
     })
-
     engineRef.current = engine
-    selectedIdsRef.current = new Set()
 
-    // Default active spawn camp to player's starting corner camp
-    const initialOwned = engine.getOwnedCamps(matchConfig.localFactionId)[0]
-    selectedSpawnCampRef.current = initialOwned ? initialOwned.id : null
-    setSpawnCampId(selectedSpawnCampRef.current)
+    const startCamp = engine.getOwnedCamps(localId)[0]
+    prodCampRef.current = startCamp ? startCamp.id : null
+    selectedIdsRef.current = new Set()
+    selectedCampRef.current = null
+    selectedBuildingRef.current = null
+    if (startCamp) {
+      cameraRef.current = { x: startCamp.x + 120, y: startCamp.y + 90, zoom: 0.85 }
+    }
     setHud(engine.getHudState())
 
-    // Connect Supabase Realtime Broadcast channel in Multiplayer mode
     let channel = null
     if (matchConfig.mode === 'multiplayer') {
       channel = createRoomChannel(matchConfig.roomCode, clientId)
       if (channel) {
         channelRef.current = channel
         channel
-          .on('broadcast', { event: 'cmd_move' }, ({ payload }) => {
-            if (!payload) return
-            engine.commandMoveOrAttack(
-              payload.factionId,
-              payload.unitIds,
-              payload.x,
-              payload.y,
-              payload.targetUnitId,
-              payload.targetCampId,
-            )
-          })
-          .on('broadcast', { event: 'cmd_spawn' }, ({ payload }) => {
-            if (!payload) return
-            engine.spawnUnit(payload.factionId, payload.unitType, payload.campId)
+          .on('broadcast', { event: 'cmd' }, ({ payload }) => {
+            if (isAuthority && payload) applyCommand(engine, payload)
           })
           .on('broadcast', { event: 'state_sync' }, ({ payload }) => {
-            if (!isAuthority && payload) {
-              engine.applySnapshot(payload)
-            }
+            if (!isAuthority && payload) engine.applySnapshot(payload)
           })
           .on('broadcast', { event: 'match_over' }, ({ payload }) => {
-            if (!isAuthority && payload?.snapshot) {
-              engine.applySnapshot(payload.snapshot)
-            }
+            if (!isAuthority && payload?.snapshot) engine.applySnapshot(payload.snapshot)
           })
-          .subscribe((status) => {
-            setNetConnected(status === 'SUBSCRIBED')
-          })
+          .subscribe((status) => setNetConnected(status === 'SUBSCRIBED'))
       }
     }
 
-    // Main 60fps requestAnimationFrame loop
     let rafId = 0
     let lastTs = performance.now()
     let hudAccum = 0
     let syncAccum = 0
+    let frameCount = 0
 
     const frame = (ts) => {
       const dt = Math.min(0.05, (ts - lastTs) / 1000)
       lastTs = ts
+      frameCount += 1
 
       engine.step(dt)
 
-      // Prune dead units from selection
       if (selectedIdsRef.current.size > 0) {
-        const aliveIds = new Set(engine.units.map((u) => u.id))
+        const alive = new Set(engine.units.map((u) => u.id))
         let changed = false
         for (const id of selectedIdsRef.current) {
-          if (!aliveIds.has(id)) {
+          if (!alive.has(id)) {
             selectedIdsRef.current.delete(id)
             changed = true
           }
         }
-        if (changed) setSelectedCount(selectedIdsRef.current.size)
+        if (changed) refreshSel()
       }
 
-      // Ensure spawn camp remains an owned camp
-      const currentSpawnCamp = engine.camps.find((c) => c.id === selectedSpawnCampRef.current)
-      if (!currentSpawnCamp || currentSpawnCamp.ownerId !== matchConfig.localFactionId) {
-        const fallback = engine.getOwnedCamps(matchConfig.localFactionId)[0]
-        const nextId = fallback ? fallback.id : null
-        if (nextId !== selectedSpawnCampRef.current) {
-          selectedSpawnCampRef.current = nextId
-          setSpawnCampId(nextId)
-        }
-      }
-
-      // Render responsive high-DPI canvas
       const canvas = canvasRef.current
       if (canvas) {
         const dpr = window.devicePixelRatio || 1
@@ -171,31 +224,73 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
           canvas.width = targetW
           canvas.height = targetH
         }
+
+        // Camera panning: arrow keys + screen-edge scrolling
+        const cam = cameraRef.current
+        const panSpeed = 900 / cam.zoom
+        let px = 0
+        let py = 0
+        const keys = keysRef.current
+        if (keys.has('arrowleft')) px -= 1
+        if (keys.has('arrowright')) px += 1
+        if (keys.has('arrowup')) py -= 1
+        if (keys.has('arrowdown')) py += 1
+        const m = mouseRef.current
+        if (m.inside && !dragBoxRef.current.active) {
+          if (m.x < 14) px -= 1
+          if (m.x > window.innerWidth - 14) px += 1
+          if (m.y < 14) py -= 1
+          if (m.y > window.innerHeight - 14) py += 1
+        }
+        cam.x += px * panSpeed * dt
+        cam.y += py * panSpeed * dt
+        clampCamera(cam, cssW, cssH)
+
+        if (frameCount % 2 === 0) fog.update(engine, localId)
+
         const ctx = canvas.getContext('2d')
         ctx.save()
         ctx.scale(dpr, dpr)
-        transformRef.current = renderGame({
+        renderGame({
           ctx,
           width: cssW,
           height: cssH,
+          camera: cam,
           terrainCanvas,
+          fog,
           engine,
           selectedUnitIds: selectedIdsRef.current,
-          selectedSpawnCampId: selectedSpawnCampRef.current,
+          selectedCampId: selectedCampRef.current,
+          selectedBuildingId: selectedBuildingRef.current,
           dragBox: dragBoxRef.current,
           hoverCampId: hoverCampRef.current,
+          buildGhost: ghostRef.current,
         })
         ctx.restore()
+
+        const mini = miniRef.current
+        if (mini) {
+          const mctx = mini.getContext('2d')
+          renderMinimap({
+            ctx: mctx,
+            width: MINI_W,
+            height: MINI_H,
+            terrainCanvas,
+            fog,
+            engine,
+            camera: cam,
+            viewW: cssW,
+            viewH: cssH,
+          })
+        }
       }
 
-      // Periodic React HUD refresh (~10 Hz)
       hudAccum += dt
       if (hudAccum >= 0.1 || engine.matchOver) {
         hudAccum = 0
         setHud(engine.getHudState())
       }
 
-      // Authoritative host broadcasts Realtime snapshots (~6 Hz)
       if (isAuthority && matchConfig.mode === 'multiplayer' && channelRef.current) {
         syncAccum += dt
         if (syncAccum >= 0.16) {
@@ -206,54 +301,72 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
       rafId = requestAnimationFrame(frame)
     }
-
     rafId = requestAnimationFrame(frame)
 
     return () => {
       cancelAnimationFrame(rafId)
-      if (supabase && channel) {
-        supabase.removeChannel(channel)
-      }
+      if (supabase && channel) supabase.removeChannel(channel)
       channelRef.current = null
     }
-  }, [matchConfig, clientId, isAuthority, broadcastEvent])
+  }, [matchConfig, clientId, isAuthority, broadcastEvent, localId, refreshSel])
 
-  const handleSpawn = useCallback(
-    (unitType) => {
-      const engine = engineRef.current
-      if (!engine || engine.matchOver) return
-      const campId = selectedSpawnCampRef.current
-      if (matchConfig.mode === 'multiplayer' && !isAuthority) {
-        // Optimistic local spawn + broadcast to host
-        broadcastEvent('cmd_spawn', {
-          factionId: matchConfig.localFactionId,
-          unitType,
-          campId,
-        })
-        engine.spawnUnit(matchConfig.localFactionId, unitType, campId)
-      } else {
-        const unit = engine.spawnUnit(matchConfig.localFactionId, unitType, campId)
-        if (unit && matchConfig.mode === 'multiplayer') {
-          broadcastEvent('cmd_spawn', {
-            factionId: matchConfig.localFactionId,
-            unitType,
-            campId,
-          })
-        }
-      }
-      setHud(engine.getHudState())
+  const combatIds = useCallback(() => {
+    const engine = engineRef.current
+    if (!engine) return []
+    return engine.units
+      .filter((u) => selectedIdsRef.current.has(u.id) && u.type !== 'forager')
+      .map((u) => u.id)
+  }, [])
+
+  const handleQueue = useCallback(
+    (type) => {
+      const camp = getProdCamp()
+      if (!camp) return
+      if (dispatch({ k: 'queue', f: localId, type, camp: camp.id })) soundEngine.playSelect()
     },
-    [matchConfig, isAuthority, broadcastEvent],
+    [dispatch, getProdCamp, localId],
   )
 
   const handleSelectAllArmy = useCallback(() => {
     const engine = engineRef.current
     if (!engine) return
-    const mine = engine.units.filter((u) => u.factionId === matchConfig.localFactionId)
-    selectedIdsRef.current = new Set(mine.map((u) => u.id))
-    setSelectedCount(selectedIdsRef.current.size)
-    if (mine.length > 0) soundEngine.playSelect()
-  }, [matchConfig.localFactionId])
+    const army = engine.units.filter((u) => u.factionId === localId && u.type !== 'forager')
+    setSelection(army.map((u) => u.id))
+    if (army.length > 0) soundEngine.playSelect()
+  }, [localId, setSelection])
+
+  const handleStop = useCallback(() => {
+    const ids = [...selectedIdsRef.current]
+    if (ids.length) dispatch({ k: 'stop', f: localId, ids })
+    setModeBoth(null)
+  }, [dispatch, localId, setModeBoth])
+
+  const handleHold = useCallback(() => {
+    const ids = combatIds()
+    if (ids.length) dispatch({ k: 'hold', f: localId, ids })
+    setModeBoth(null)
+  }, [combatIds, dispatch, localId, setModeBoth])
+
+  const startMode = useCallback(
+    (m) => {
+      if (m === 'attack_move' && combatIds().length === 0) return
+      if (m === 'rally' && !getProdCamp()) return
+      setModeBoth(modeRef.current === m ? null : m)
+    },
+    [combatIds, getProdCamp, setModeBoth],
+  )
+
+  const startBuild = useCallback(
+    (type) => {
+      const engine = engineRef.current
+      if (!engine) return
+      const faction = engine.getFaction(localId)
+      if (!engine.canAffordBuilding(faction, type)) return
+      if (!engine.units.some((u) => u.factionId === localId && u.type === 'forager')) return
+      setModeBoth(`build:${type}`)
+    },
+    [localId, setModeBoth],
+  )
 
   const handleToggleMute = useCallback(() => {
     const next = !soundEngine.isMuted()
@@ -261,236 +374,377 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     setMuted(next)
   }, [])
 
-  // Keyboard hotkeys: 1/2/3 spawn dinos, Space selects all army, M mutes
   useEffect(() => {
+    const unitByHotkey = new Map(UNIT_LIST.map((u) => [u.hotkey.toLowerCase(), u.id]))
+    const buildByHotkey = new Map(BUILDING_LIST.map((b) => [b.hotkey.toLowerCase(), b.id]))
+
     const onKeyDown = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
-      if (e.key === '1') {
-        handleSpawn('raptor')
-      } else if (e.key === '2') {
-        handleSpawn('trike')
-      } else if (e.key === '3') {
-        handleSpawn('trex')
-      } else if (e.code === 'Space') {
+      const key = e.key.toLowerCase()
+
+      if (key.startsWith('arrow')) {
+        e.preventDefault()
+        keysRef.current.add(key)
+        return
+      }
+      if (['1', '2', '3'].includes(key)) {
+        e.preventDefault()
+        const engine = engineRef.current
+        if (!engine) return
+        if (e.ctrlKey) {
+          groupsRef.current[key] = [...selectedIdsRef.current]
+        } else {
+          const alive = new Set(engine.units.filter((u) => u.factionId === localId).map((u) => u.id))
+          const ids = groupsRef.current[key].filter((id) => alive.has(id))
+          if (ids.length) {
+            setSelection(ids)
+            const first = engine.units.find((u) => u.id === ids[0])
+            if (first) {
+              cameraRef.current.x = first.x
+              cameraRef.current.y = first.y
+            }
+            soundEngine.playSelect()
+          }
+        }
+        return
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return
+
+      if (unitByHotkey.has(key)) handleQueue(unitByHotkey.get(key))
+      else if (buildByHotkey.has(key)) startBuild(buildByHotkey.get(key))
+      else if (key === 'a') startMode('attack_move')
+      else if (key === 's') handleStop()
+      else if (key === 'h') handleHold()
+      else if (key === 'r') startMode('rally')
+      else if (e.code === 'Space') {
         e.preventDefault()
         handleSelectAllArmy()
-      } else if (e.key.toLowerCase() === 'm') {
-        handleToggleMute()
-      }
+      } else if (key === 'm') handleToggleMute()
+      else if (key === 'escape') setModeBoth(null)
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleSpawn, handleSelectAllArmy, handleToggleMute])
+    const onKeyUp = (e) => keysRef.current.delete(e.key.toLowerCase())
+    const onMouseMoveWin = (e) => {
+      mouseRef.current = { x: e.clientX, y: e.clientY, inside: true }
+    }
+    const onLeave = () => {
+      mouseRef.current.inside = false
+    }
 
-  // Canvas pointer helpers
-  const getCanvasPoint = (e) => {
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('mousemove', onMouseMoveWin)
+    document.addEventListener('mouseleave', onLeave)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('mousemove', onMouseMoveWin)
+      document.removeEventListener('mouseleave', onLeave)
+    }
+  }, [handleQueue, startBuild, startMode, handleStop, handleHold, handleSelectAllArmy, handleToggleMute, setModeBoth, setSelection, localId])
+
+  const getPoint = (e) => {
     const rect = canvasRef.current.getBoundingClientRect()
     return { x: e.clientX - rect.left, y: e.clientY - rect.top }
+  }
+
+  const toWorld = (pt) => {
+    const canvas = canvasRef.current
+    return screenToWorld(pt.x, pt.y, cameraRef.current, canvas.clientWidth, canvas.clientHeight)
+  }
+
+  const executeMode = (m, world) => {
+    const engine = engineRef.current
+    if (m === 'attack_move') {
+      const ids = combatIds()
+      if (ids.length) {
+        dispatch({ k: 'move', f: localId, ids, x: world.x, y: world.y, ot: 'attack_move' })
+        soundEngine.playCommand()
+      }
+      setModeBoth(null)
+    } else if (m === 'rally') {
+      const camp = getProdCamp()
+      if (camp) dispatch({ k: 'rally', f: localId, camp: camp.id, x: world.x, y: world.y })
+      setModeBoth(null)
+    } else if (m.startsWith('build:')) {
+      const type = m.slice(6)
+      if (!engine.canPlaceBuilding(localId, type, world.x, world.y)) return
+      const foragers = engine.units
+        .filter((u) => selectedIdsRef.current.has(u.id) && u.type === 'forager')
+        .map((u) => u.id)
+      if (dispatch({ k: 'build', f: localId, type, x: world.x, y: world.y, ids: foragers })) {
+        soundEngine.playCommand()
+        setModeBoth(null)
+      }
+    }
+  }
+
+  const handleRightClick = (world) => {
+    const engine = engineRef.current
+    const fog = fogRef.current
+    if (modeRef.current) {
+      setModeBoth(null)
+      return
+    }
+    const ids = [...selectedIdsRef.current]
+    if (ids.length === 0) {
+      const camp = engine.camps.find((c) => c.id === selectedCampRef.current && c.ownerId === localId)
+      if (camp) dispatch({ k: 'rally', f: localId, camp: camp.id, x: world.x, y: world.y })
+      return
+    }
+
+    const selected = engine.units.filter((u) => selectedIdsRef.current.has(u.id))
+    const foragers = selected.filter((u) => u.type === 'forager').map((u) => u.id)
+    const combat = selected.filter((u) => u.type !== 'forager').map((u) => u.id)
+
+    const node = engine.resources.find(
+      (r) => r.amount > 0 && fog.isExplored(r.x, r.y) && Math.hypot(r.x - world.x, r.y - world.y) <= r.radius + 16,
+    )
+    if (node && foragers.length) {
+      dispatch({ k: 'gather', f: localId, ids: foragers, node: node.id })
+      if (combat.length) dispatch({ k: 'move', f: localId, ids: combat, x: node.x, y: node.y })
+      soundEngine.playCommand()
+      return
+    }
+
+    const site = engine.buildings.find(
+      (b) =>
+        b.factionId === localId &&
+        !b.completed &&
+        Math.hypot(b.x - world.x, b.y - world.y) <= (BUILDING_TYPES[b.type]?.radius || 40) + 10,
+    )
+    if (site && foragers.length) {
+      dispatch({ k: 'assist', f: localId, ids: foragers, bid: site.id })
+      soundEngine.playCommand()
+      return
+    }
+
+    let enemy = null
+    let best = Infinity
+    for (const u of engine.units) {
+      if (u.factionId === localId || !fog.isVisible(u.x, u.y)) continue
+      const d = Math.hypot(u.x - world.x, u.y - world.y)
+      if (d < UNIT_TYPES[u.type].radius + 20 && d < best) {
+        best = d
+        enemy = u
+      }
+    }
+    if (enemy) {
+      dispatch({ k: 'move', f: localId, ids, x: enemy.x, y: enemy.y, tu: enemy.id })
+      soundEngine.playCommand()
+      return
+    }
+
+    const camp = engine.camps.find(
+      (c) => Math.hypot(c.x - world.x, c.y - world.y) <= CAMP_CAPTURE_RADIUS * 0.85,
+    )
+    if (camp && combat.length) {
+      dispatch({ k: 'move', f: localId, ids: combat, x: camp.x, y: camp.y, tc: camp.id })
+      if (foragers.length) dispatch({ k: 'move', f: localId, ids: foragers, x: world.x, y: world.y })
+      soundEngine.playCommand()
+      return
+    }
+
+    dispatch({ k: 'move', f: localId, ids, x: world.x, y: world.y })
+    soundEngine.playCommand()
   }
 
   const handleMouseDown = (e) => {
     const engine = engineRef.current
     if (!engine || engine.matchOver) return
-    const pt = getCanvasPoint(e)
-
+    const pt = getPoint(e)
+    const world = toWorld(pt)
     if (e.button === 0) {
-      // Start drag-box selection
-      dragBoxRef.current = {
-        active: true,
-        startX: pt.x,
-        startY: pt.y,
-        endX: pt.x,
-        endY: pt.y,
+      if (modeRef.current) {
+        executeMode(modeRef.current, world)
+        return
       }
+      dragBoxRef.current = { active: true, startX: pt.x, startY: pt.y, endX: pt.x, endY: pt.y }
     } else if (e.button === 2) {
-      // Right-click command: move / attack enemy / capture camp
-      if (selectedIdsRef.current.size === 0) return
-      const world = screenToWorld(pt.x, pt.y, transformRef.current)
-
-      // Check if clicking an enemy unit
-      let targetEnemy = null
-      let bestDist = 34
-      for (const u of engine.units) {
-        if (u.factionId === matchConfig.localFactionId) continue
-        const d = Math.hypot(u.x - world.x, u.y - world.y)
-        if (d < bestDist + UNIT_TYPES[u.type].radius) {
-          bestDist = d
-          targetEnemy = u
-        }
-      }
-
-      // Check if clicking inside a camp
-      let targetCamp = null
-      if (!targetEnemy) {
-        for (const c of engine.camps) {
-          if (Math.hypot(c.x - world.x, c.y - world.y) <= CAMP_CAPTURE_RADIUS * 0.85) {
-            targetCamp = c
-            break
-          }
-        }
-      }
-
-      const unitIds = Array.from(selectedIdsRef.current)
-      const destX = targetEnemy ? targetEnemy.x : targetCamp ? targetCamp.x : world.x
-      const destY = targetEnemy ? targetEnemy.y : targetCamp ? targetCamp.y : world.y
-
-      engine.commandMoveOrAttack(
-        matchConfig.localFactionId,
-        unitIds,
-        destX,
-        destY,
-        targetEnemy ? targetEnemy.id : null,
-        targetCamp ? targetCamp.id : null,
-      )
-      soundEngine.playCommand()
-
-      if (matchConfig.mode === 'multiplayer') {
-        broadcastEvent('cmd_move', {
-          factionId: matchConfig.localFactionId,
-          unitIds,
-          x: destX,
-          y: destY,
-          targetUnitId: targetEnemy ? targetEnemy.id : null,
-          targetCampId: targetCamp ? targetCamp.id : null,
-        })
-      }
+      handleRightClick(world)
     }
   }
 
   const handleMouseMove = (e) => {
     const engine = engineRef.current
     if (!engine) return
-    const pt = getCanvasPoint(e)
-
+    const pt = getPoint(e)
     if (dragBoxRef.current.active) {
       dragBoxRef.current.endX = pt.x
       dragBoxRef.current.endY = pt.y
     }
+    const world = toWorld(pt)
+    const hover = engine.camps.find(
+      (c) => Math.hypot(c.x - world.x, c.y - world.y) <= CAMP_CAPTURE_RADIUS * 0.85,
+    )
+    hoverCampRef.current = hover ? hover.id : null
 
-    const world = screenToWorld(pt.x, pt.y, transformRef.current)
-    let foundCamp = null
-    for (const c of engine.camps) {
-      if (Math.hypot(c.x - world.x, c.y - world.y) <= CAMP_CAPTURE_RADIUS * 0.85) {
-        foundCamp = c.id
-        break
+    const m = modeRef.current
+    if (m && m.startsWith('build:')) {
+      const type = m.slice(6)
+      const faction = engine.getFaction(localId)
+      ghostRef.current = {
+        type,
+        x: world.x,
+        y: world.y,
+        valid: engine.canPlaceBuilding(localId, type, world.x, world.y) && engine.canAffordBuilding(faction, type),
       }
     }
-    hoverCampRef.current = foundCamp
   }
 
   const handleMouseUp = (e) => {
     const engine = engineRef.current
-    if (!engine || e.button !== 0 || !dragBoxRef.current.active) return
-
     const box = dragBoxRef.current
+    if (!engine || e.button !== 0 || !box.active) return
     box.active = false
 
     const dragDist = Math.hypot(box.endX - box.startX, box.endY - box.startY)
-    const transform = computeViewportTransform(
-      canvasRef.current.clientWidth,
-      canvasRef.current.clientHeight,
-    )
-
     if (dragDist < 8) {
-      // Single left-click: select single unit OR select owned camp as active spawn point
-      const world = screenToWorld(box.endX, box.endY, transform)
+      const world = toWorld({ x: box.endX, y: box.endY })
 
-      let clickedUnit = null
-      let bestDist = 30
+      let clicked = null
+      let bestDist = Infinity
       for (const u of engine.units) {
-        if (u.factionId !== matchConfig.localFactionId) continue
+        if (u.factionId !== localId) continue
         const d = Math.hypot(u.x - world.x, u.y - world.y)
-        if (d < bestDist + UNIT_TYPES[u.type].radius) {
+        if (d < UNIT_TYPES[u.type].radius + 14 && d < bestDist) {
           bestDist = d
-          clickedUnit = u
+          clicked = u
         }
       }
-
-      if (clickedUnit) {
-        selectedIdsRef.current = new Set([clickedUnit.id])
-        setSelectedCount(1)
+      if (clicked) {
+        setSelection([clicked.id])
         soundEngine.playSelect()
         return
       }
 
-      const clickedOwnedCamp = engine.camps.find(
-        (c) =>
-          c.ownerId === matchConfig.localFactionId &&
-          Math.hypot(c.x - world.x, c.y - world.y) <= 55,
+      const building = engine.buildings.find(
+        (b) =>
+          b.factionId === localId &&
+          Math.hypot(b.x - world.x, b.y - world.y) <= (BUILDING_TYPES[b.type]?.radius || 40),
       )
-      if (clickedOwnedCamp) {
-        selectedSpawnCampRef.current = clickedOwnedCamp.id
-        setSpawnCampId(clickedOwnedCamp.id)
+      if (building) {
+        setSelection([], null, building.id)
         soundEngine.playSelect()
         return
       }
 
-      // Clicked empty ground -> clear selection
-      selectedIdsRef.current = new Set()
-      setSelectedCount(0)
-    } else {
-      // Box-select all player's dinosaurs inside drag rectangle
-      const p1 = screenToWorld(Math.min(box.startX, box.endX), Math.min(box.startY, box.endY), transform)
-      const p2 = screenToWorld(Math.max(box.startX, box.endX), Math.max(box.startY, box.endY), transform)
-
-      const nextSelected = new Set()
-      for (const u of engine.units) {
-        if (u.factionId !== matchConfig.localFactionId) continue
-        if (u.x >= p1.x && u.x <= p2.x && u.y >= p1.y && u.y <= p2.y) {
-          nextSelected.add(u.id)
-        }
+      const camp = engine.camps.find(
+        (c) => c.ownerId === localId && Math.hypot(c.x - world.x, c.y - world.y) <= 62,
+      )
+      if (camp) {
+        setSelection([], camp.id)
+        soundEngine.playSelect()
+        return
       }
-      selectedIdsRef.current = nextSelected
-      setSelectedCount(nextSelected.size)
-      if (nextSelected.size > 0) soundEngine.playSelect()
+      setSelection([])
+    } else {
+      const p1 = toWorld({ x: Math.min(box.startX, box.endX), y: Math.min(box.startY, box.endY) })
+      const p2 = toWorld({ x: Math.max(box.startX, box.endX), y: Math.max(box.startY, box.endY) })
+      const ids = engine.units
+        .filter((u) => u.factionId === localId && u.x >= p1.x && u.x <= p2.x && u.y >= p1.y && u.y <= p2.y)
+        .map((u) => u.id)
+      setSelection(ids)
+      if (ids.length) soundEngine.playSelect()
     }
   }
 
-  const localFactionHud = useMemo(
-    () => hud?.factions.find((f) => f.id === matchConfig.localFactionId) || null,
-    [hud, matchConfig.localFactionId],
-  )
+  const handleWheel = (e) => {
+    const canvas = canvasRef.current
+    const cam = cameraRef.current
+    const pt = getPoint(e)
+    const w = canvas.clientWidth
+    const h = canvas.clientHeight
+    const before = screenToWorld(pt.x, pt.y, cam, w, h)
+    cam.zoom = Math.max(0.4, Math.min(1.6, cam.zoom * (e.deltaY < 0 ? 1.1 : 0.9)))
+    const after = screenToWorld(pt.x, pt.y, cam, w, h)
+    cam.x += before.x - after.x
+    cam.y += before.y - after.y
+  }
 
-  const dominationFaction = useMemo(
+  const moveCameraFromMini = (e) => {
+    const rect = miniRef.current.getBoundingClientRect()
+    cameraRef.current.x = ((e.clientX - rect.left) / rect.width) * WORLD_WIDTH
+    cameraRef.current.y = ((e.clientY - rect.top) / rect.height) * WORLD_HEIGHT
+  }
+
+  const engine = engineRef.current
+  const me = useMemo(() => hud?.factions.find((f) => f.id === localId) || null, [hud, localId])
+  const winner = useMemo(
+    () => hud?.factions.find((f) => f.id === hud?.winnerFactionId) || null,
+    [hud],
+  )
+  const domFaction = useMemo(
     () => hud?.factions.find((f) => f.id === hud?.dominationFactionId) || null,
     [hud],
   )
 
-  const winnerFaction = useMemo(
-    () => hud?.factions.find((f) => f.id === hud?.winnerFactionId) || null,
-    [hud],
-  )
+  const faction = engine?.getFaction(localId)
+  const prodCamp = getProdCamp()
+  const selUnits = engine ? engine.units.filter((u) => selectedIdsRef.current.has(u.id)) : []
+  const selBuilding = engine?.buildings.find((b) => b.id === selectedBuildingRef.current) || null
+  const selCamp = engine?.camps.find((c) => c.id === selectedCampRef.current) || null
+  const hasForager = engine ? engine.units.some((u) => u.factionId === localId && u.type === 'forager') : false
 
-  const activeSpawnCampName = useMemo(() => {
-    const camp = engineRef.current?.camps.find((c) => c.id === spawnCampId)
-    return camp ? camp.name : 'No Owned Camp'
-  }, [spawnCampId, hud])
+  const typeCounts = {}
+  for (const u of selUnits) typeCounts[u.type] = (typeCounts[u.type] || 0) + 1
+
+  const costText = (s) =>
+    [
+      s.foodCost ? `${s.foodCost} Food` : null,
+      s.woodCost ? `${s.woodCost} Wood` : null,
+      s.stoneCost ? `${s.stoneCost} Stone` : null,
+      s.amberCost ? `${s.amberCost} Amber` : null,
+    ]
+      .filter(Boolean)
+      .join(', ')
+
+  const requiredCamps = Math.ceil(10 * DOMINATION_THRESHOLD)
 
   return (
-    <div className="game-viewport">
+    <div className={`game-viewport ${mode ? 'mode-active' : ''}`}>
       <canvas
         ref={canvasRef}
         className="game-canvas"
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
+        onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
       />
 
-      {/* TOP HUD: Territory Control Bar & Economy */}
-      {hud && (
-        <header className="top-hud">
-          <div className="top-left-stats">
-            <div className="amber-box">
-              <span className="amber-gem" />
-              <div>
-                <div className="amber-value">{localFactionHud?.amber ?? 0}</div>
-                <div className="amber-rate">
-                  +{localFactionHud?.income.toFixed(1) ?? '0.0'}/s Amber
-                </div>
-              </div>
+      {hud && me && (
+        <header className="top-bar">
+          <div className="res-group">
+            <div className="res-chip" title="Food (Berry Bushes & Carcasses)">
+              <span className="res-ico food" />
+              <strong>{me.food}</strong>
             </div>
-            <div className="room-badge">
+            <div className="res-chip" title="Wood (Prehistoric Trees)">
+              <span className="res-ico wood" />
+              <strong>{me.wood}</strong>
+            </div>
+            <div className="res-chip" title="Stone (Rock Outcrops)">
+              <span className="res-ico stone" />
+              <strong>{me.stone}</strong>
+            </div>
+            <div className="res-chip" title="Amber (passive income from captured camps)">
+              <span className="res-ico amber" />
+              <strong>{me.amber}</strong>
+              <em>+{me.amberIncome.toFixed(1)}/s</em>
+            </div>
+            <div className={`res-chip ${me.supplyUsed >= me.supplyCap ? 'capped' : ''}`} title="Population">
+              <span className="res-ico pop" />
+              <strong>
+                {me.supplyUsed}/{me.supplyCap}
+              </strong>
+            </div>
+          </div>
+
+          <div className="top-right-info">
+            <span className="epoch-name">{me.epoch}</span>
+            <span className="match-timer">{formatTime(hud.time)}</span>
+            <span className="dom-chip">Territory {me.campPercent}%</span>
+            <span className="room-chip">
               {matchConfig.mode === 'multiplayer' ? (
                 <>
                   <span className={`status-dot ${netConnected ? 'online' : 'offline'}`} />
@@ -499,163 +753,275 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
               ) : (
                 'Solo vs 3 AI'
               )}
-            </div>
-          </div>
-
-          <div className="territory-panel">
-            <div className="territory-header">
-              <span>TERRITORY CONTROL</span>
-              <span className="dom-goal">80% (8/10 Camps) to Trigger Domination</span>
-            </div>
-            <div className="territory-bar">
-              {hud.factions.map((f) => (
-                <div
-                  key={f.id}
-                  className="territory-segment"
-                  style={{
-                    width: `${f.campPercent}%`,
-                    backgroundColor: f.color,
-                    boxShadow: f.campPercent > 0 ? `0 0 12px ${f.color}88` : 'none',
-                  }}
-                  title={`${f.name}: ${f.campsOwned}/10 camps (${f.campPercent}%)`}
-                />
-              ))}
-              <div
-                className="domination-marker"
-                style={{ left: `${DOMINATION_THRESHOLD * 100}%` }}
-                title="80% Domination Threshold"
-              />
-            </div>
-            <div className="faction-pills">
-              {hud.factions.map((f) => (
-                <div
-                  key={f.id}
-                  className={`faction-pill ${f.id === matchConfig.localFactionId ? 'is-me' : ''}`}
-                >
-                  <span className="pill-dot" style={{ backgroundColor: f.color }} />
-                  <span className="pill-name">{f.name}</span>
-                  <strong style={{ color: f.color }}>{f.campPercent}%</strong>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="top-actions">
-            <button type="button" className="hud-icon-btn" onClick={handleToggleMute} title="Toggle Sound (M)">
-              {muted ? '🔇 Muted' : '🔊 Sound'}
+            </span>
+            <button type="button" className="wood-btn" onClick={handleToggleMute} title="Toggle sound (M)">
+              {muted ? 'Sound: Off' : 'Sound: On'}
             </button>
-            <button type="button" className="hud-icon-btn danger" onClick={onExitToLobby}>
+            <button type="button" className="wood-btn danger" onClick={onExitToLobby}>
               Exit
             </button>
           </div>
         </header>
       )}
 
-      {/* DRAMATIC 15-SECOND DOMINATION COUNTDOWN BANNER */}
-      {hud && !hud.matchOver && dominationFaction && (
-        <div
-          className="domination-banner"
-          style={{
-            borderColor: dominationFaction.color,
-            boxShadow: `0 0 32px ${dominationFaction.color}66`,
-          }}
-        >
+      {hud && (
+        <aside className="victory-panel">
+          <div className="vp-title">PATHS TO VICTORY &amp; SCORE</div>
+          <div className="vp-sub">
+            Domination: hold {requiredCamps}/10 camps (80%) for 15s
+            {me ? ` — you: ${me.campsOwned}/10` : ''}
+          </div>
+          <div className="vp-bar">
+            {hud.factions.map((f) => (
+              <div
+                key={f.id}
+                className="vp-seg"
+                style={{ width: `${f.campPercent}%`, backgroundColor: f.color }}
+                title={`${f.name}: ${f.campsOwned}/10 camps`}
+              />
+            ))}
+            <div className="vp-marker" style={{ left: `${DOMINATION_THRESHOLD * 100}%` }} />
+          </div>
+          {hud.factions.map((f) => (
+            <div key={f.id} className={`vp-row ${f.id === localId ? 'is-me' : ''}`}>
+              <span className="vp-dot" style={{ backgroundColor: f.color }} />
+              <span className="vp-name">{f.name}</span>
+              <span className="vp-camps">{f.campsOwned} camps</span>
+              <strong>{f.score}</strong>
+            </div>
+          ))}
+        </aside>
+      )}
+
+      {hud && !hud.matchOver && domFaction && (
+        <div className="domination-banner" style={{ borderColor: domFaction.color }}>
           <div className="dom-label">DOMINATION VICTORY COUNTDOWN</div>
           <div className="dom-main">
-            <span style={{ color: dominationFaction.color }}>{dominationFaction.name}</span> holds{' '}
-            <strong>{dominationFaction.campPercent}%</strong> —{' '}
+            <span style={{ color: domFaction.color }}>{domFaction.name}</span> holds {domFaction.campPercent}% —{' '}
             <span className="dom-timer">{hud.dominationTimer.toFixed(1)}s</span>
           </div>
           <div className="dom-sub">
-            {dominationFaction.id === matchConfig.localFactionId
-              ? 'Hold 80% of all camps until 0.0s to claim victory!'
-              : 'Capture their camps immediately to break their 80% domination!'}
+            {domFaction.id === localId
+              ? 'Hold 80% of all camps until the timer ends!'
+              : 'Capture their camps now to break the domination!'}
           </div>
         </div>
       )}
 
-      {/* BOTTOM COMMAND HUD */}
-      {hud && !hud.matchOver && (
+      {mode && (
+        <div className="mode-hint">
+          {mode === 'attack_move' && 'Attack-Move: left-click a target location (Esc to cancel)'}
+          {mode === 'rally' && 'Set Rally Point: left-click on the map (Esc to cancel)'}
+          {mode.startsWith('build:') &&
+            `Place ${BUILDING_TYPES[mode.slice(6)].name}: left-click on valid ground (Esc to cancel)`}
+        </div>
+      )}
+
+      {hud && !hud.matchOver && me && (
         <footer className="bottom-hud">
-          <div className="spawn-info">
-            <span className="spawn-label">ACTIVE SPAWN CAMP</span>
-            <strong style={{ color: localFactionHud?.color }}>{activeSpawnCampName}</strong>
-            <span className="army-cap">
-              Army: {localFactionHud?.unitCount ?? 0}/{MAX_UNITS_PER_FACTION} • Selected:{' '}
-              {selectedCount}
-            </span>
+          <div className="minimap-frame">
+            <canvas
+              ref={miniRef}
+              width={MINI_W}
+              height={MINI_H}
+              className="minimap-canvas"
+              onMouseDown={moveCameraFromMini}
+              onMouseMove={(e) => e.buttons & 1 && moveCameraFromMini(e)}
+              onContextMenu={(e) => e.preventDefault()}
+            />
           </div>
 
-          <div className="spawn-buttons">
-            {UNIT_LIST.map((u) => {
-              const canAfford =
-                (localFactionHud?.amber ?? 0) >= u.cost &&
-                spawnCampId !== null &&
-                (localFactionHud?.unitCount ?? 0) < MAX_UNITS_PER_FACTION
-              return (
-                <button
-                  key={u.id}
-                  type="button"
-                  className={`spawn-btn ${canAfford ? 'ready' : 'locked'}`}
-                  style={{ '--accent': localFactionHud?.color || '#00f5ff' }}
-                  disabled={!canAfford}
-                  onClick={() => handleSpawn(u.id)}
-                  title={`${u.name} (${u.cost} Amber) — ${u.role}`}
-                >
-                  <span className="hotkey-badge">{u.hotkey}</span>
-                  <DinoIcon type={u.id} color={localFactionHud?.color || '#00f5ff'} size={32} />
-                  <div className="spawn-btn-text">
-                    <span className="spawn-name">{u.name}</span>
-                    <span className="spawn-meta">
-                      {u.cost} Amber • {u.maxHp} HP
-                    </span>
+          <div className="inspector">
+            {selBuilding ? (
+              <div className="insp-main">
+                <div className="insp-portrait">
+                  <DinoIcon type={selBuilding.type} color={me.color} size={54} />
+                </div>
+                <div className="insp-body">
+                  <div className="insp-name">{BUILDING_TYPES[selBuilding.type].name}</div>
+                  <div className="insp-hp">
+                    <div style={{ width: `${(selBuilding.hp / selBuilding.maxHp) * 100}%` }} />
                   </div>
-                </button>
-              )
-            })}
+                  <div className="insp-stats">
+                    {selBuilding.completed
+                      ? `HP ${selBuilding.hp}/${selBuilding.maxHp} • ${BUILDING_TYPES[selBuilding.type].description}`
+                      : `Under construction ${Math.round(selBuilding.progress * 100)}% — right-click with Foragers to help build`}
+                  </div>
+                </div>
+              </div>
+            ) : selUnits.length === 1 ? (
+              <div className="insp-main">
+                <div className="insp-portrait">
+                  <DinoIcon type={selUnits[0].type} color={me.color} size={54} />
+                </div>
+                <div className="insp-body">
+                  <div className="insp-name">{UNIT_TYPES[selUnits[0].type].name}</div>
+                  <div className="insp-hp">
+                    <div style={{ width: `${(selUnits[0].hp / selUnits[0].maxHp) * 100}%` }} />
+                  </div>
+                  <div className="insp-stats">
+                    HP {Math.round(selUnits[0].hp)}/{selUnits[0].maxHp} • Attack {UNIT_TYPES[selUnits[0].type].damage} •
+                    Armor {UNIT_TYPES[selUnits[0].type].armor}
+                    {selUnits[0].type === 'forager' && selUnits[0].carryAmount > 0
+                      ? ` • Carrying ${Math.round(selUnits[0].carryAmount)} ${selUnits[0].carryType}`
+                      : ''}
+                  </div>
+                  <div className="insp-role">{UNIT_TYPES[selUnits[0].type].role}</div>
+                </div>
+              </div>
+            ) : selUnits.length > 1 ? (
+              <div className="insp-main">
+                <div className="insp-body">
+                  <div className="insp-name">{selUnits.length} units selected</div>
+                  <div className="insp-group">
+                    {Object.entries(typeCounts).map(([t, n]) => (
+                      <div key={t} className="group-chip" title={UNIT_TYPES[t].name}>
+                        <DinoIcon type={t} color={me.color} size={30} />
+                        <span>{n}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="insp-main">
+                <div className="insp-portrait">
+                  <DinoIcon type="nest" color={me.color} size={54} />
+                </div>
+                <div className="insp-body">
+                  <div className="insp-name">{(selCamp || prodCamp)?.name || 'No Great Nest'}</div>
+                  {(selCamp || prodCamp) && (
+                    <>
+                      <div className="insp-hp">
+                        <div
+                          style={{
+                            width: `${((selCamp || prodCamp).hp / (selCamp || prodCamp).maxHp) * 100}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="insp-stats">
+                        Production camp • HP {Math.round((selCamp || prodCamp).hp)}/{(selCamp || prodCamp).maxHp} •
+                        Click a Nest to switch
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="queue-strip">
+              <span className="queue-label">Hatchery</span>
+              {prodCamp?.queue.length ? (
+                prodCamp.queue.map((q, i) => (
+                  <div key={`${q.type}-${i}`} className="queue-icon" title={UNIT_TYPES[q.type].name}>
+                    <DinoIcon type={q.type} color={me.color} size={26} />
+                    {i === 0 && (
+                      <div className="queue-progress" style={{ width: `${(1 - q.remaining / q.total) * 100}%` }} />
+                    )}
+                  </div>
+                ))
+              ) : (
+                <span className="queue-empty">idle</span>
+              )}
+              <span className="group-hint">Ctrl+1/2/3 assign group • 1/2/3 select</span>
+            </div>
           </div>
 
-          <div className="command-extras">
-            <button
-              type="button"
-              className="select-all-btn"
-              style={{ '--accent': localFactionHud?.color || '#00f5ff' }}
-              onClick={handleSelectAllArmy}
-            >
+          <div className="cmd-panel">
+            <div className="cmd-grid">
+              {UNIT_LIST.map((u) => {
+                const missing = u.requiresBuilding && !engine.hasCompletedBuilding(localId, u.requiresBuilding)
+                const ok =
+                  !missing &&
+                  prodCamp &&
+                  engine.canAffordUnit(faction, u.id) &&
+                  engine.getFactionSupplyUsed(localId) < engine.getFactionSupplyCap(localId)
+                return (
+                  <button
+                    key={u.id}
+                    type="button"
+                    className={`cmd-btn ${ok ? '' : 'locked'}`}
+                    disabled={!ok}
+                    onClick={() => handleQueue(u.id)}
+                    title={
+                      missing
+                        ? `${u.name} — requires ${BUILDING_TYPES[u.requiresBuilding].name}`
+                        : `${u.name} [${u.hotkey}] — ${costText(u)}`
+                    }
+                  >
+                    <span className="hotkey-badge">{u.hotkey}</span>
+                    <DinoIcon type={u.id} color={me.color} size={32} />
+                    <span className="cmd-label">{u.shortName}</span>
+                  </button>
+                )
+              })}
+              {BUILDING_LIST.map((b) => {
+                const ok = hasForager && faction && engine.canAffordBuilding(faction, b.id)
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className={`cmd-btn build ${ok ? '' : 'locked'} ${mode === `build:${b.id}` ? 'active' : ''}`}
+                    disabled={!ok}
+                    onClick={() => startBuild(b.id)}
+                    title={`Build ${b.name} [${b.hotkey}] — ${costText(b)} — ${b.description}`}
+                  >
+                    <span className="hotkey-badge">{b.hotkey}</span>
+                    <DinoIcon type={b.id} color={me.color} size={32} />
+                    <span className="cmd-label">{b.shortName}</span>
+                  </button>
+                )
+              })}
+              <button
+                type="button"
+                className={`cmd-btn ${mode === 'attack_move' ? 'active' : ''}`}
+                onClick={() => startMode('attack_move')}
+                title="Attack-Move [A]"
+              >
+                <span className="hotkey-badge">A</span>
+                <span className="cmd-glyph">⚔</span>
+                <span className="cmd-label">Attack-Move</span>
+              </button>
+              <button type="button" className="cmd-btn" onClick={handleStop} title="Stop [S]">
+                <span className="hotkey-badge">S</span>
+                <span className="cmd-glyph">■</span>
+                <span className="cmd-label">Stop</span>
+              </button>
+              <button type="button" className="cmd-btn" onClick={handleHold} title="Hold Position [H]">
+                <span className="hotkey-badge">H</span>
+                <span className="cmd-glyph">⛨</span>
+                <span className="cmd-label">Hold</span>
+              </button>
+              <button
+                type="button"
+                className={`cmd-btn ${mode === 'rally' ? 'active' : ''}`}
+                onClick={() => startMode('rally')}
+                title="Set Rally Point [R]"
+              >
+                <span className="hotkey-badge">R</span>
+                <span className="cmd-glyph">⚑</span>
+                <span className="cmd-label">Rally Point</span>
+              </button>
+            </div>
+            <button type="button" className="select-all-btn" onClick={handleSelectAllArmy}>
               Select All Army <span>[Space]</span>
             </button>
-            <div className="controls-hint">
-              LMB Drag: Select • RMB: Move / Attack / Capture • Click Owned Camp: Set Spawn
-            </div>
           </div>
         </footer>
       )}
 
-      {/* VICTORY / DEFEAT SUMMARY MODAL */}
-      {hud?.matchOver && winnerFaction && (
+      {hud?.matchOver && winner && (
         <div className="summary-backdrop">
-          <div
-            className="summary-modal"
-            style={{
-              borderColor: winnerFaction.color,
-              boxShadow: `0 0 48px ${winnerFaction.color}44`,
-            }}
-          >
+          <div className="summary-modal" style={{ borderColor: winner.color }}>
             <div className="summary-kicker">
-              {winnerFaction.id === matchConfig.localFactionId ? 'APEX VICTORY' : 'EXTINCTION — DEFEAT'}
+              {winner.id === localId ? 'APEX VICTORY' : 'EXTINCTION — DEFEAT'}
             </div>
-            <h2 style={{ color: winnerFaction.color }}>
-              {winnerFaction.id === matchConfig.localFactionId
-                ? 'You Dominated the Island!'
-                : `${winnerFaction.name} Wins!`}
+            <h2 style={{ color: winner.color }}>
+              {winner.id === localId ? 'You Dominated the Island!' : `${winner.name} Wins!`}
             </h2>
             <p className="summary-reason">
-              Win Condition: <strong>{hud.winReason}</strong> • Match Duration:{' '}
-              <strong>
-                {Math.floor(hud.time / 60)}m {Math.floor(hud.time % 60)}s
-              </strong>
+              Win Condition: <strong>{hud.winReason}</strong> • Match Duration: <strong>{formatTime(hud.time)}</strong>
             </p>
-
             <table className="summary-table">
               <thead>
                 <tr>
@@ -664,20 +1030,18 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                   <th>Camps Captured</th>
                   <th>Dinos Spawned</th>
                   <th>Kills</th>
+                  <th>Score</th>
                 </tr>
               </thead>
               <tbody>
                 {[...hud.factions]
-                  .sort((a, b) => b.campsOwned - a.campsOwned || b.campsCaptured - a.campsCaptured)
+                  .sort((a, b) => b.score - a.score)
                   .map((f) => (
-                    <tr
-                      key={f.id}
-                      className={f.id === matchConfig.localFactionId ? 'highlight-row' : ''}
-                    >
+                    <tr key={f.id} className={f.id === localId ? 'highlight-row' : ''}>
                       <td>
                         <span className="pill-dot" style={{ backgroundColor: f.color }} />
                         {f.name}
-                        {f.id === matchConfig.localFactionId ? ' (You)' : ''}
+                        {f.id === localId ? ' (You)' : ''}
                       </td>
                       <td>
                         {f.campsOwned}/10 ({f.campPercent}%)
@@ -685,18 +1049,13 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                       <td>{f.campsCaptured}</td>
                       <td>{f.dinosSpawned}</td>
                       <td>{f.kills}</td>
+                      <td>{f.score}</td>
                     </tr>
                   ))}
               </tbody>
             </table>
-
             <div className="summary-actions">
-              <button
-                type="button"
-                className="primary-btn"
-                style={{ '--accent': localFactionHud?.color || '#00f5ff' }}
-                onClick={onPlayAgain}
-              >
+              <button type="button" className="primary-btn" onClick={onPlayAgain}>
                 Play Again
               </button>
               <button type="button" className="secondary-btn" onClick={onExitToLobby}>

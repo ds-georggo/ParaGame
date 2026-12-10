@@ -3,27 +3,29 @@ export const WORLD_HEIGHT = 2000
 
 export const CAMP_CAPTURE_RADIUS = 115
 export const CAMP_BASE_RADIUS = 46
-export const CAMP_VISION_RADIUS = 420
+export const CAMP_VISION_RADIUS = 430
 export const CAMP_MAX_HP = 500
-export const CAMP_CAPTURE_TIME = 4.0 // seconds to capture an uncontested camp
-export const DOMINATION_THRESHOLD = 0.8 // 80% of 10 camps = 8 camps
+export const CAMP_CAPTURE_TIME = 4.0
+export const DOMINATION_THRESHOLD = 0.8
 export const DOMINATION_COUNTDOWN_SECONDS = 15.0
 
-export const STARTING_AMBER = 150
-export const STARTING_MEAT = 110
-export const AMBER_PER_CAMP_PER_SEC = 6.0
-export const MEAT_PER_CAMP_PER_SEC = 4.5
-export const BASE_AMBER_TRICKLE = 1.5
-export const BASE_MEAT_TRICKLE = 1.2
-export const BASE_SUPPLY_CAP = 10
+export const STARTING_FOOD = 150
+export const STARTING_WOOD = 120
+export const STARTING_STONE = 80
+export const STARTING_AMBER = 80
+
+export const AMBER_PER_CAMP_PER_SEC = 5.0
+export const BASE_AMBER_TRICKLE = 1.2
+export const BASE_SUPPLY_CAP = 12
 export const SUPPLY_PER_CAMP = 4
-export const MAX_UNITS_PER_FACTION = 34
+export const SUPPLY_PER_BUILDING = 2
+export const MAX_UNITS_PER_FACTION = 40
 export const MAX_QUEUE_LENGTH = 5
 
 export const WILD_FACTION_ID = 'wild'
 export const WILD_COLOR = '#8a6b44'
 
-// Classic Age of Empires II-inspired banner colors that stand out vividly in daylight
+// Classic Age of Empires II heraldic banner colors
 export const NEON_COLORS = [
   { id: 'cobalt', name: 'Royal Blue', hex: '#2563eb', light: '#60a5fa' },
   { id: 'crimson', name: 'Crimson Banner', hex: '#dc2626', light: '#f87171' },
@@ -50,73 +52,209 @@ export function getEpochForCamps(campCount) {
   return current
 }
 
+// Water ponds shared between terrain rendering and ground-unit obstacle collision (Pteranodon flies over!)
+export const WATER_PONDS = [
+  { x: 1400, y: 1000, rx: 135, ry: 70 },
+  { x: 960, y: 470, rx: 95, ry: 52 },
+  { x: 1840, y: 1520, rx: 100, ry: 54 },
+  { x: 930, y: 1510, rx: 90, ry: 48 },
+  { x: 1860, y: 485, rx: 84, ry: 46 },
+  { x: 255, y: 1000, rx: 78, ry: 108 },
+  { x: 2545, y: 1000, rx: 78, ry: 108 },
+]
+
+export const BUILDING_TYPES = {
+  enclosure: {
+    id: 'enclosure',
+    name: 'Herbivore Enclosure',
+    shortName: 'Enclosure',
+    hotkey: 'Z',
+    woodCost: 100,
+    stoneCost: 50,
+    amberCost: 0,
+    buildTime: 6.0,
+    maxHp: 420,
+    radius: 40,
+    visionRadius: 340,
+    unlocksUnit: 'triceratops',
+    description: 'Unlocks Triceratops (Armored Tank)',
+  },
+  roost: {
+    id: 'roost',
+    name: 'Sky Roost',
+    shortName: 'Sky Roost',
+    hotkey: 'X',
+    woodCost: 120,
+    stoneCost: 80,
+    amberCost: 0,
+    buildTime: 7.0,
+    maxHp: 380,
+    radius: 38,
+    visionRadius: 420,
+    unlocksUnit: 'pteranodon',
+    description: 'Unlocks Pteranodon (Flying Scout & Raider)',
+  },
+  arena: {
+    id: 'arena',
+    name: 'Apex Arena',
+    shortName: 'Apex Arena',
+    hotkey: 'C',
+    woodCost: 180,
+    stoneCost: 150,
+    amberCost: 50,
+    buildTime: 9.0,
+    maxHp: 600,
+    radius: 46,
+    visionRadius: 380,
+    unlocksUnit: 'trex',
+    description: 'Unlocks T-Rex (Apex Predator)',
+  },
+}
+
+export const BUILDING_LIST = [
+  BUILDING_TYPES.enclosure,
+  BUILDING_TYPES.roost,
+  BUILDING_TYPES.arena,
+]
+
 export const UNIT_TYPES = {
+  forager: {
+    id: 'forager',
+    name: 'Forager (Compy)',
+    shortName: 'Forager',
+    hotkey: 'Q',
+    foodCost: 35,
+    woodCost: 0,
+    stoneCost: 0,
+    amberCost: 0,
+    hatchTime: 2.0,
+    maxHp: 55,
+    armor: 0,
+    speed: 145,
+    damage: 5,
+    attackCooldown: 0.9,
+    attackRange: 24,
+    aggroRange: 90,
+    visionRadius: 280,
+    radius: 12,
+    isWorker: true,
+    isFlying: false,
+    carryCapacity: 15,
+    gatherRate: 7.5, // resource units per second
+    requiresBuilding: null,
+    role: 'Worker • Gathers Food, Wood & Stone',
+  },
   raptor: {
     id: 'raptor',
     name: 'Velociraptor',
     shortName: 'Raptor',
-    hotkey: 'Q',
-    cost: 35,
-    meatCost: 20,
-    hatchTime: 2.2,
-    maxHp: 90,
+    hotkey: 'W',
+    foodCost: 45,
+    woodCost: 10,
+    stoneCost: 0,
+    amberCost: 15,
+    hatchTime: 2.4,
+    maxHp: 95,
     armor: 1,
-    speed: 175,
-    damage: 14,
-    attackCooldown: 0.58,
+    speed: 178,
+    damage: 15,
+    attackCooldown: 0.56,
     attackRange: 30,
-    aggroRange: 210,
-    visionRadius: 310,
+    aggroRange: 215,
+    visionRadius: 320,
     radius: 15,
-    role: 'Swift Pack Hunter',
+    isWorker: false,
+    isFlying: false,
+    requiresBuilding: null,
+    role: 'Fast Starter Scout & Raider',
   },
-  trike: {
-    id: 'trike',
+  triceratops: {
+    id: 'triceratops',
     name: 'Triceratops',
     shortName: 'Trike',
-    hotkey: 'W',
-    cost: 70,
-    meatCost: 45,
-    hatchTime: 3.6,
-    maxHp: 280,
+    hotkey: 'E',
+    foodCost: 75,
+    woodCost: 25,
+    stoneCost: 15,
+    amberCost: 30,
+    hatchTime: 3.8,
+    maxHp: 290,
     armor: 4,
     speed: 108,
-    damage: 21,
+    damage: 22,
     attackCooldown: 0.95,
-    attackRange: 34,
+    attackRange: 35,
     aggroRange: 195,
-    visionRadius: 290,
+    visionRadius: 295,
     radius: 21,
+    isWorker: false,
+    isFlying: false,
     shieldRadius: 96,
     raptorDamageReduction: 0.3,
+    requiresBuilding: 'enclosure',
     role: 'Armored Tank • Shields Raptors',
+  },
+  pteranodon: {
+    id: 'pteranodon',
+    name: 'Pteranodon',
+    shortName: 'Ptera',
+    hotkey: 'F',
+    foodCost: 65,
+    woodCost: 45,
+    stoneCost: 0,
+    amberCost: 35,
+    hatchTime: 3.4,
+    maxHp: 135,
+    armor: 1,
+    speed: 225,
+    damage: 19,
+    attackCooldown: 0.72,
+    attackRange: 52,
+    aggroRange: 270,
+    visionRadius: 520, // huge aerial scouting radius!
+    radius: 18,
+    isWorker: false,
+    isFlying: true,
+    requiresBuilding: 'roost',
+    role: 'Flying Scout • Ignores Terrain',
   },
   trex: {
     id: 'trex',
     name: 'T-Rex',
     shortName: 'T-Rex',
-    hotkey: 'E',
-    cost: 150,
-    meatCost: 95,
-    hatchTime: 5.2,
-    maxHp: 480,
+    hotkey: 'T',
+    foodCost: 140,
+    woodCost: 40,
+    stoneCost: 40,
+    amberCost: 90,
+    hatchTime: 5.4,
+    maxHp: 500,
     armor: 3,
-    speed: 92,
-    damage: 46,
-    attackCooldown: 1.28,
+    speed: 94,
+    damage: 48,
+    attackCooldown: 1.25,
     attackRange: 44,
-    aggroRange: 230,
-    visionRadius: 345,
+    aggroRange: 235,
+    visionRadius: 350,
     radius: 28,
-    stompRadius: 88,
+    isWorker: false,
+    isFlying: false,
+    stompRadius: 92,
     stompDamageRatio: 0.5,
+    requiresBuilding: 'arena',
     role: 'Apex Predator • Area Stomp',
   },
 }
 
-export const UNIT_LIST = [UNIT_TYPES.raptor, UNIT_TYPES.trike, UNIT_TYPES.trex]
+export const UNIT_LIST = [
+  UNIT_TYPES.forager,
+  UNIT_TYPES.raptor,
+  UNIT_TYPES.triceratops,
+  UNIT_TYPES.pteranodon,
+  UNIT_TYPES.trex,
+]
 
-// 10 Dinosaur Camps (Great Nests): 4 corner starting camps (0..3) + 6 neutral camps with wild guards (4..9)
+// 10 Dinosaur Camps (Great Nests): 4 corner starting camps (0..3) + 6 neutral camps with feral guards (4..9)
 export const CAMP_LAYOUT = [
   { id: 0, name: 'Sunlit Great Nest', x: 340, y: 310, cornerSlot: 0, feralGuards: [] },
   { id: 1, name: 'Highland Great Nest', x: 2460, y: 310, cornerSlot: 1, feralGuards: [] },
@@ -126,7 +264,56 @@ export const CAMP_LAYOUT = [
   { id: 5, name: 'Sunken Marsh Nest', x: 1400, y: 1680, cornerSlot: null, feralGuards: ['raptor', 'raptor'] },
   { id: 6, name: 'Raptor Glen Nest', x: 670, y: 1000, cornerSlot: null, feralGuards: ['raptor', 'raptor'] },
   { id: 7, name: 'Redrock Canyon Nest', x: 2130, y: 1000, cornerSlot: null, feralGuards: ['raptor', 'raptor'] },
-  { id: 8, name: 'Tyrant Ridge Nest', x: 1210, y: 860, cornerSlot: null, feralGuards: ['trike', 'raptor'] },
-  { id: 9, name: 'Primordial Basin Nest', x: 1590, y: 1140, cornerSlot: null, feralGuards: ['trike', 'raptor'] },
+  { id: 8, name: 'Tyrant Ridge Nest', x: 1210, y: 860, cornerSlot: null, feralGuards: ['triceratops', 'raptor'] },
+  { id: 9, name: 'Primordial Basin Nest', x: 1590, y: 1140, cornerSlot: null, feralGuards: ['triceratops', 'raptor'] },
 ]
+
+// Balanced starter + map resource nodes (Food: Berry Bushes/Carcasses, Wood: Prehistoric Trees, Stone: Rock Outcrops)
+export function generateResourceNodes() {
+  const nodes = []
+  let id = 1
+  const add = (type, x, y, amount) => {
+    nodes.push({ id: `res_${id++}`, type, x, y, amount, maxAmount: amount, radius: type === 'wood' ? 24 : 22 })
+  }
+
+  // Starter cluster near each of the 4 corner Great Nests so every player can immediately gather Food, Wood & Stone
+  const cornerOffsets = [
+    { type: 'food', dx: 155, dy: -65, amt: 350 },
+    { type: 'food', dx: 190, dy: -15, amt: 350 },
+    { type: 'wood', dx: -45, dy: 165, amt: 450 },
+    { type: 'wood', dx: 15, dy: 195, amt: 450 },
+    { type: 'stone', dx: 165, dy: 140, amt: 400 },
+  ]
+  for (let s = 0; s < 4; s++) {
+    const camp = CAMP_LAYOUT[s]
+    const sx = camp.x < WORLD_WIDTH / 2 ? 1 : -1
+    const sy = camp.y < WORLD_HEIGHT / 2 ? 1 : -1
+    for (const o of cornerOffsets) {
+      add(o.type, camp.x + o.dx * sx, camp.y + o.dy * sy, o.amt)
+    }
+  }
+
+  // Mid-map contested rich resource clusters
+  const midClusters = [
+    ['food', 1120, 320, 400],
+    ['food', 1680, 320, 400],
+    ['food', 1120, 1680, 400],
+    ['food', 1680, 1680, 400],
+    ['wood', 640, 680, 500],
+    ['wood', 2160, 680, 500],
+    ['wood', 640, 1320, 500],
+    ['wood', 2160, 1320, 500],
+    ['wood', 1400, 620, 500],
+    ['wood', 1400, 1380, 500],
+    ['stone', 920, 990, 500],
+    ['stone', 1880, 990, 500],
+    ['stone', 1400, 175, 450],
+    ['stone', 1400, 1825, 450],
+  ]
+  for (const [type, x, y, amt] of midClusters) {
+    add(type, x, y, amt)
+  }
+
+  return nodes
+}
 

@@ -1,4 +1,10 @@
-import { CAMP_VISION_RADIUS, UNIT_TYPES, WORLD_HEIGHT, WORLD_WIDTH } from './constants.js'
+import {
+  BUILDING_TYPES,
+  CAMP_VISION_RADIUS,
+  UNIT_TYPES,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from './constants.js'
 
 export const FOG_UNEXPLORED = 0
 export const FOG_EXPLORED = 1
@@ -41,7 +47,15 @@ export class FogOfWar {
       }
     }
 
-    // Reveal vision circles around player's dinosaurs
+    // Reveal vision circles around owned tech buildings
+    for (const b of engine.buildings || []) {
+      if (b.factionId === viewerFactionId) {
+        const spec = BUILDING_TYPES[b.type]
+        this._revealCircle(b.x, b.y, spec?.visionRadius || 340)
+      }
+    }
+
+    // Reveal vision circles around player's dinosaurs (Pteranodon has extra-large scouting vision!)
     for (const unit of engine.units) {
       if (unit.factionId === viewerFactionId) {
         const spec = UNIT_TYPES[unit.type]

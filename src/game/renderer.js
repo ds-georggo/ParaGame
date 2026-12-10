@@ -1,4 +1,5 @@
 import {
+  BUILDING_TYPES,
   CAMP_BASE_RADIUS,
   CAMP_CAPTURE_RADIUS,
   UNIT_TYPES,
@@ -44,8 +45,10 @@ export function renderGame({
   engine,
   selectedUnitIds,
   selectedCampId,
+  selectedBuildingId,
   dragBox,
   hoverCampId,
+  buildGhost,
 }) {
   clampCamera(camera, width, height)
 
@@ -60,7 +63,14 @@ export function renderGame({
   // 1. Lush sunlit prehistoric terrain
   ctx.drawImage(terrainCanvas, 0, 0)
 
-  // 2. Dotted territory rings & woven Dinosaur Nests (shown if explored or owned)
+  // 2. Gatherable Resource Nodes (Food berry bushes, Wood trees, Stone outcrops)
+  for (const res of engine.resources || []) {
+    if (res.amount <= 0) continue
+    if (!fog.isExplored(res.x, res.y)) continue
+    drawResourceNode(ctx, res)
+  }
+
+  // 3. Dotted territory rings & woven Dinosaur Nests (shown if explored or owned)
   for (const camp of engine.camps) {
     const explored = fog.isExplored(camp.x, camp.y) || camp.ownerId === engine.localFactionId
     if (!explored) continue
@@ -75,7 +85,14 @@ export function renderGame({
     )
   }
 
-  // 3. Rally line & faction flag for selected owned camp
+  // 4. Tech Buildings (Herbivore Enclosure, Sky Roost, Apex Arena)
+  for (const b of engine.buildings || []) {
+    const explored = fog.isExplored(b.x, b.y) || b.factionId === engine.localFactionId
+    if (!explored) continue
+    drawBuilding(ctx, b, engine, b.id === selectedBuildingId)
+  }
+
+  // 5. Rally line & faction flag for selected owned camp
   const activeCamp = engine.camps.find((c) => c.id === selectedCampId)
   if (
     activeCamp &&
@@ -87,7 +104,7 @@ export function renderGame({
     drawRallyPoint(ctx, activeCamp, faction?.color || '#d97706', engine.time)
   }
 
-  // 4. Ground combat & command effects
+  // 6. Ground combat & command effects
   for (const fx of engine.effects) {
     if (
       fx.type === 'stomp' ||
@@ -100,9 +117,9 @@ export function renderGame({
     }
   }
 
-  // 5. Triceratops shield aura beneath visible allied/enemy trikes
+  // 7. Triceratops shield aura beneath visible allied/enemy trikes
   for (const u of engine.units) {
-    if (u.type !== 'trike') continue
+    if (u.type !== 'triceratops') continue
     if (u.factionId !== engine.localFactionId && !fog.isVisible(u.x, u.y)) continue
     const f = engine.getFaction(u.factionId)
     ctx.save()
@@ -111,26 +128,31 @@ export function renderGame({
     ctx.lineWidth = 2
     ctx.setLineDash([7, 7])
     ctx.beginPath()
-    ctx.arc(u.x, u.y, UNIT_TYPES.trike.shieldRadius, 0, Math.PI * 2)
+    ctx.arc(u.x, u.y, UNIT_TYPES.triceratops.shieldRadius, 0, Math.PI * 2)
     ctx.stroke()
     ctx.restore()
   }
 
-  // 6. Top-down illustrated Dinosaurs (enemies/feral hidden in fog of war!)
-  const sortedUnits = [...engine.units].sort((a, b) => a.y - b.y)
-  for (const unit of sortedUnits) {
-    if (unit.factionId !== engine.localFactionId && !fog.isVisible(unit.x, unit.y)) continue
+  // 8. Ground Dinosaurs first, then flying Pteranodons on top with ground wing shadows!
+  const visibleUnits = engine.units
+    .filter((u) => u.factionId === engine.localFactionId || fog.isVisible(u.x, u.y))
+    .sort((a, b) => {
+      const fa = UNIT_TYPES[a.type]?.isFlying ? 1 : 0
+      const fb = UNIT_TYPES[b.type]?.isFlying ? 1 : 0
+      return fa !== fb ? fa - fb : a.y - b.y
+    })
+  for (const unit of visibleUnits) {
     drawDinosaur(ctx, unit, engine, selectedUnitIds.has(unit.id))
   }
 
-  // 7. Foreground bite & dust effects
+  // 9. Foreground bite & dust effects
   for (const fx of engine.effects) {
     if ((fx.type === 'bite' || fx.type === 'death') && fog.isVisible(fx.x, fx.y)) {
       drawEffect(ctx, fx)
     }
   }
 
-  // 8. Real Fog of War overlay (smooth bilinear mist over unexplored & out-of-sight regions)
+  // 10. Real 3-stage Fog of War overlay
   if (fog.canvas) {
     ctx.save()
     ctx.imageSmoothingEnabled = true
@@ -138,9 +160,30 @@ export function renderGame({
     ctx.restore()
   }
 
+  // 11. Building placement ghost preview
+  if (buildGhost && buildGhost.type) {
+    const spec = BUILDING_TYPES[buildGhost.type]
+    if (spec) {
+      ctx.save()
+      ctx.translate(buildGhost.x, buildGhost.y)
+      ctx.fillStyle = buildGhost.valid ? 'rgba(34, 197, 94, 0.28)' : 'rgba(239, 68, 68, 0.34)'
+      ctx.strokeStyle = buildGhost.valid ? '#4ade80' : '#f87171'
+      ctx.lineWidth = 2.6
+      ctx.beginPath()
+      ctx.arc(0, 0, spec.radius, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+      ctx.font = '700 12px Georgia, serif'
+      ctx.textAlign = 'center'
+      ctx.fillStyle = '#ffffff'
+      ctx.fillText(spec.name, 0, -spec.radius - 8)
+      ctx.restore()
+    }
+  }
+
   ctx.restore()
 
-  // 9. Classic green/parchment RTS selection box in screen coordinates
+  // 12. Classic warm parchment RTS selection box
   if (dragBox && dragBox.active) {
     const rx = Math.min(dragBox.startX, dragBox.endX)
     const ry = Math.min(dragBox.startY, dragBox.endY)
@@ -165,6 +208,21 @@ export function renderMinimap({ ctx, width, height, terrainCanvas, fog, engine, 
 
   const sx = width / WORLD_WIDTH
   const sy = height / WORLD_HEIGHT
+
+  // Resource nodes on minimap (if explored)
+  for (const r of engine.resources || []) {
+    if (r.amount <= 0 || !fog.isExplored(r.x, r.y)) continue
+    ctx.fillStyle = r.type === 'food' ? '#ef4444' : r.type === 'wood' ? '#166534' : '#cbd5e1'
+    ctx.fillRect(r.x * sx - 1.2, r.y * sy - 1.2, 2.4, 2.4)
+  }
+
+  // Tech buildings on minimap (if explored)
+  for (const b of engine.buildings || []) {
+    if (!fog.isExplored(b.x, b.y) && b.factionId !== engine.localFactionId) continue
+    const f = engine.getFaction(b.factionId)
+    ctx.fillStyle = f?.color || '#d97706'
+    ctx.fillRect(b.x * sx - 3, b.y * sy - 3, 6, 6)
+  }
 
   // Camps (visible if explored)
   for (const camp of engine.camps) {
@@ -491,14 +549,38 @@ function drawDinosaur(ctx, unit, engine, isSelected) {
   }
 
   // Oriented top-down illustrated dinosaur sprite
+  const isFlying = Boolean(spec.isFlying)
+  if (isFlying) {
+    // Dramatic soaring wing shadow cast far below on the sunlit ground
+    const wingBeat = Math.sin(unit.animPhase) * 7
+    ctx.save()
+    ctx.translate(18, 22)
+    ctx.rotate(unit.angle)
+    ctx.fillStyle = 'rgba(18, 26, 12, 0.34)'
+    ctx.beginPath()
+    ctx.moveTo(14, 0)
+    ctx.lineTo(-2, -26 + wingBeat * 0.4)
+    ctx.lineTo(-10, -8)
+    ctx.lineTo(-16, 0)
+    ctx.lineTo(-10, 8)
+    ctx.lineTo(-2, 26 - wingBeat * 0.4)
+    ctx.closePath()
+    ctx.fill()
+    ctx.restore()
+  }
+
   ctx.save()
   ctx.rotate(unit.angle)
-  ctx.translate(lunge, bob)
+  ctx.translate(lunge, isFlying ? bob * 1.4 - 6 : bob)
 
-  if (unit.type === 'raptor') {
+  if (unit.type === 'forager') {
+    drawForagerSprite(ctx, factionColor, unit.animPhase, unit.hitFlash > 0.25, unit.carryType, unit.carryAmount)
+  } else if (unit.type === 'raptor') {
     drawRaptorSprite(ctx, factionColor, unit.animPhase, unit.hitFlash > 0.25, isWild)
-  } else if (unit.type === 'trike') {
+  } else if (unit.type === 'triceratops') {
     drawTrikeSprite(ctx, factionColor, unit.animPhase, unit.hitFlash > 0.25, isWild)
+  } else if (unit.type === 'pteranodon') {
+    drawPteranodonSprite(ctx, factionColor, unit.animPhase, unit.hitFlash > 0.25)
   } else {
     drawTrexSprite(ctx, factionColor, unit.animPhase, unit.hitFlash > 0.25)
   }
@@ -530,6 +612,293 @@ function drawDinosaur(ctx, unit, engine, isSelected) {
   }
 
   ctx.restore()
+}
+
+function drawResourceNode(ctx, res) {
+  const ratio = Math.max(0.25, res.amount / res.maxAmount)
+  ctx.save()
+  ctx.translate(res.x, res.y)
+
+  ctx.fillStyle = 'rgba(20, 28, 12, 0.3)'
+  ctx.beginPath()
+  ctx.ellipse(4, 5, res.radius * ratio, res.radius * 0.78 * ratio, 0, 0, Math.PI * 2)
+  ctx.fill()
+
+  if (res.type === 'food') {
+    // Lush berry bush with bright crimson berries
+    ctx.fillStyle = '#3f6a2e'
+    ctx.beginPath()
+    ctx.arc(-6, -3, 12 * ratio, 0, Math.PI * 2)
+    ctx.arc(7, -2, 11 * ratio, 0, Math.PI * 2)
+    ctx.arc(0, 6, 12 * ratio, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = '#243c19'
+    ctx.lineWidth = 1.4
+    ctx.stroke()
+    ctx.fillStyle = '#dc2626'
+    const berries = [[-7, -5], [5, -6], [8, 2], [-3, 6], [1, -1]]
+    for (const [bx, by] of berries) {
+      ctx.beginPath()
+      ctx.arc(bx * ratio, by * ratio, 2.8, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  } else if (res.type === 'wood') {
+    // Tall prehistoric timber tree cluster
+    ctx.fillStyle = '#6b4c2a'
+    ctx.beginPath()
+    ctx.arc(0, 0, 7 * ratio, 0, Math.PI * 2)
+    ctx.fill()
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2
+      ctx.fillStyle = i % 2 === 0 ? '#2f5e2a' : '#3e7834'
+      ctx.beginPath()
+      ctx.arc(Math.cos(a) * 11 * ratio, Math.sin(a) * 11 * ratio, 10 * ratio, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.fillStyle = '#538f3d'
+    ctx.beginPath()
+    ctx.arc(-2, -2, 8 * ratio, 0, Math.PI * 2)
+    ctx.fill()
+  } else {
+    // Quarriable pale limestone rock outcrop
+    ctx.fillStyle = '#9b968a'
+    ctx.strokeStyle = '#47443d'
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.moveTo(-18 * ratio, -4 * ratio)
+    ctx.lineTo(-8 * ratio, -16 * ratio)
+    ctx.lineTo(12 * ratio, -12 * ratio)
+    ctx.lineTo(18 * ratio, 4 * ratio)
+    ctx.lineTo(6 * ratio, 15 * ratio)
+    ctx.lineTo(-14 * ratio, 11 * ratio)
+    ctx.closePath()
+    ctx.fill()
+    ctx.stroke()
+    ctx.fillStyle = 'rgba(244, 240, 226, 0.45)'
+    ctx.beginPath()
+    ctx.moveTo(-12 * ratio, -4 * ratio)
+    ctx.lineTo(-5 * ratio, -12 * ratio)
+    ctx.lineTo(8 * ratio, -8 * ratio)
+    ctx.lineTo(0, 2 * ratio)
+    ctx.closePath()
+    ctx.fill()
+  }
+
+  ctx.restore()
+}
+
+function drawBuilding(ctx, b, engine, isSelected) {
+  const spec = BUILDING_TYPES[b.type]
+  const faction = engine.getFaction(b.factionId)
+  const color = faction?.color || '#d97706'
+  const r = spec?.radius || 40
+
+  ctx.save()
+  ctx.translate(b.x, b.y)
+
+  if (isSelected) {
+    ctx.strokeStyle = '#fef08a'
+    ctx.lineWidth = 2.6
+    ctx.beginPath()
+    ctx.arc(0, 0, r + 8, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
+  ctx.globalAlpha = b.completed ? 1 : 0.55 + b.progress * 0.45
+
+  // Ground shadow
+  ctx.fillStyle = 'rgba(20, 28, 12, 0.38)'
+  ctx.beginPath()
+  ctx.ellipse(5, 6, r + 3, r, 0, 0, Math.PI * 2)
+  ctx.fill()
+
+  if (b.type === 'enclosure') {
+    // Wooden palisade corral for Triceratops
+    ctx.fillStyle = '#8b6f47'
+    ctx.beginPath()
+    ctx.arc(0, 0, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = '#5e733b'
+    ctx.beginPath()
+    ctx.arc(0, 0, r - 8, 0, Math.PI * 2)
+    ctx.fill()
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2
+      ctx.fillStyle = i % 2 === 0 ? '#6e4c26' : '#8c6239'
+      ctx.beginPath()
+      ctx.arc(Math.cos(a) * (r - 4), Math.sin(a) * (r - 4), 5, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    ctx.fillStyle = color
+    ctx.fillRect(-10, -10, 20, 20)
+  } else if (b.type === 'roost') {
+    // Tall timber & stone cliff perch for Pteranodons
+    ctx.fillStyle = '#756f63'
+    ctx.beginPath()
+    ctx.arc(0, 0, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = '#3d382f'
+    ctx.lineWidth = 2
+    ctx.stroke()
+    ctx.fillStyle = '#9c8359'
+    ctx.beginPath()
+    ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = color
+    ctx.lineWidth = 4
+    ctx.beginPath()
+    ctx.moveTo(-16, -6)
+    ctx.lineTo(0, -16)
+    ctx.lineTo(16, -6)
+    ctx.moveTo(-14, 8)
+    ctx.lineTo(0, 0)
+    ctx.lineTo(14, 8)
+    ctx.stroke()
+  } else {
+    // Grand stone colosseum Apex Arena for T-Rex
+    ctx.fillStyle = '#6f6a5f'
+    ctx.beginPath()
+    ctx.arc(0, 0, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = '#2f2b24'
+    ctx.lineWidth = 2.4
+    ctx.stroke()
+    ctx.fillStyle = '#a68754'
+    ctx.beginPath()
+    ctx.arc(0, 0, r - 11, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.strokeStyle = color
+    ctx.lineWidth = 4
+    ctx.beginPath()
+    ctx.arc(0, 0, r - 5, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+
+  ctx.globalAlpha = 1
+
+  // Construction progress bar or HP bar
+  const barW = 58
+  const bx = -barW / 2
+  const by = -r - 14
+  ctx.fillStyle = '#1b140d'
+  ctx.fillRect(bx - 1, by - 1, barW + 2, 7)
+  if (!b.completed) {
+    ctx.fillStyle = '#f59e0b'
+    ctx.fillRect(bx, by, barW * b.progress, 5)
+  } else {
+    ctx.fillStyle = '#22c55e'
+    ctx.fillRect(bx, by, barW * Math.max(0, b.hp / b.maxHp), 5)
+  }
+
+  // Name badge
+  ctx.font = '700 11px Georgia, serif'
+  ctx.textAlign = 'center'
+  const label = b.completed ? spec.shortName : `${spec.shortName} ${Math.round(b.progress * 100)}%`
+  const tw = ctx.measureText(label).width + 12
+  ctx.fillStyle = 'rgba(241, 228, 198, 0.92)'
+  ctx.strokeStyle = color
+  ctx.lineWidth = 1.4
+  roundRect(ctx, -tw / 2, r + 6, tw, 18, 4)
+  ctx.fill()
+  ctx.stroke()
+  ctx.fillStyle = '#2c2013'
+  ctx.fillText(label, 0, r + 19)
+
+  ctx.restore()
+}
+
+function drawForagerSprite(ctx, factionColor, phase, hit, carryType, carryAmount) {
+  const wag = Math.sin(phase) * 3.5
+  ctx.fillStyle = hit ? '#ffffff' : '#6c8c42'
+  ctx.strokeStyle = '#243016'
+  ctx.lineWidth = 1.2
+
+  // Nimble tail
+  ctx.beginPath()
+  ctx.moveTo(-4, -2.5)
+  ctx.lineTo(-16, wag)
+  ctx.lineTo(-4, 2.5)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+
+  // Small Compsognathus body & head
+  ctx.beginPath()
+  ctx.ellipse(0, 0, 7, 4.5, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.beginPath()
+  ctx.ellipse(9, 0, 4.5, 3, 0, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+
+  // Faction bandana/saddle
+  ctx.fillStyle = factionColor
+  ctx.fillRect(-3, -3.2, 6, 6.4)
+
+  // Carried resource bundle in jaws!
+  if (carryAmount > 0 && carryType) {
+    ctx.fillStyle = carryType === 'food' ? '#dc2626' : carryType === 'wood' ? '#78350f' : '#d6d3d1'
+    ctx.beginPath()
+    ctx.arc(13, 0, 3.4, 0, Math.PI * 2)
+    ctx.fill()
+  }
+}
+
+function drawPteranodonSprite(ctx, factionColor, phase, hit) {
+  const flap = Math.sin(phase) * 7
+  // Wide leathery wings
+  ctx.fillStyle = hit ? '#ffffff' : '#8c6943'
+  ctx.strokeStyle = '#2b1e10'
+  ctx.lineWidth = 1.5
+  ctx.beginPath()
+  ctx.moveTo(10, 0)
+  ctx.lineTo(1, -24 + flap * 0.45)
+  ctx.lineTo(-8, -14 + flap * 0.25)
+  ctx.lineTo(-11, -4)
+  ctx.lineTo(-11, 4)
+  ctx.lineTo(-8, 14 - flap * 0.25)
+  ctx.lineTo(1, 24 - flap * 0.45)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+
+  // Faction wing war-stripes
+  ctx.fillStyle = factionColor
+  ctx.beginPath()
+  ctx.moveTo(3, -15 + flap * 0.3)
+  ctx.lineTo(-3, -18 + flap * 0.35)
+  ctx.lineTo(-5, -8)
+  ctx.lineTo(1, -7)
+  ctx.closePath()
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(3, 15 - flap * 0.3)
+  ctx.lineTo(-3, 18 - flap * 0.35)
+  ctx.lineTo(-5, 8)
+  ctx.lineTo(1, 7)
+  ctx.closePath()
+  ctx.fill()
+
+  // Pointed beak & head crest
+  ctx.fillStyle = hit ? '#ffffff' : '#b48a5a'
+  ctx.beginPath()
+  ctx.moveTo(22, 0)
+  ctx.lineTo(4, -3.5)
+  ctx.lineTo(-9, 0)
+  ctx.lineTo(4, 3.5)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.fillStyle = factionColor
+  ctx.beginPath()
+  ctx.moveTo(-1, -1.6)
+  ctx.lineTo(-10, 0)
+  ctx.lineTo(-1, 1.6)
+  ctx.closePath()
+  ctx.fill()
 }
 
 function drawRaptorSprite(ctx, factionColor, phase, hit, isWild) {
