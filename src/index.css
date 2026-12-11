@@ -189,7 +189,7 @@ input {
   background: transparent; color: #f1d0a1; border: 1px solid #aa9d79; border-radius: 3px;
   padding: 3px 8px; font-size: 12px;
 }
-.valley-exhibit.raptor-study {
+.valley-exhibit.specimen-study {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   align-items: stretch;
@@ -200,28 +200,29 @@ input {
   border: 1px solid #ac946d;
   border-radius: 6px 2px;
 }
-.raptor-study .valley-backdrop { position: relative; z-index: 0; }
-.raptor-study .valley-backdrop::after { display: none; }
-.raptor-study .valley-live.ready { background: linear-gradient(160deg, #f8eccb, #d8c6a5); }
-.raptor-study figcaption { flex-wrap: wrap; border: 0; }
+.specimen-study .valley-backdrop { position: relative; z-index: 0; }
+.specimen-study .valley-backdrop::after { display: none; }
+.specimen-study .valley-live.ready { background: linear-gradient(160deg, #f8eccb, #d8c6a5); }
+.specimen-study figcaption { flex-wrap: wrap; border: 0; }
 .valley-exhibit figcaption { max-width: 100%; flex-wrap: wrap; }
 .specimen-options {
   flex-basis: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 5px;
   font: 600 12px/1.3 "Segoe UI", system-ui, sans-serif;
 }
 .specimen-options select { font: inherit; background: #e7dcc1; color: #372b20; }
-.raptor-switch { display: inline-flex; gap: 3px; align-items: center; flex-wrap: wrap; }
-.raptor-switch button {
+.model-switch { display: inline-flex; gap: 3px; align-items: center; flex-wrap: wrap; }
+.model-switch button {
   cursor: pointer; border: 1px solid #aa987b; border-radius: 3px;
   background: #393c32; color: #f3e7d0; padding: 2px 6px;
   font: 600 11px/1.25 "Segoe UI", system-ui, sans-serif;
 }
-.raptor-switch button[aria-pressed="true"] { color: #342619; background: #e8ba81; border-color: #89633b; }
-.raptor-switch small { font-size: 10px; }
+.model-switch button[aria-pressed="true"] { color: #342619; background: #e8ba81; border-color: #89633b; }
+.model-switch small { font-size: 10px; }
 .landing-details { padding: 14px 0; align-items: start; border-top: 1px solid #615f4c; }
 .landing-details details { border: 1px solid #676957; border-radius: 4px; background: #31372f; }
 .landing-details summary { padding: 10px; cursor: pointer; font-size: 13px; font-weight: 600; }
@@ -1222,8 +1223,8 @@ input {
   .hud-heading h2::before { display: none; }
   .inspector { display: flex; flex-direction: column; padding: 4px 6px; gap: 1px; }
   .inspector .hud-heading, .insp-portrait { display: none; }
-  .inspector .hud-heading.has-raptor { display: flex; }
-  .inspector .has-raptor h2 { display: none; }
+  .inspector .hud-heading.has-model { display: flex; }
+  .inspector .has-model h2 { display: none; }
   .insp-main { flex: 1; }
   .insp-name { font-size: 14px; }
   .queue-strip { min-height: 20px; padding: 0; }

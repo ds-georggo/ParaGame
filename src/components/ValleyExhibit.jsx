@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { RaptorSwitch } from './RaptorSwitch'
+import { ModelSwitch } from './ModelSwitch'
+import { UNIT_LIST } from '../game/constants'
+import { SPECIMENS } from '../game/specimens'
 
-export function ValleyExhibit({ raptorLook, onRaptorLook }) {
+export function ValleyExhibit({ modelLooks, onModelLook }) {
   const canvas = useRef(null)
   const scene = useRef(null)
   const [live, setLive] = useState(() => sessionStorage.getItem('paragame_scenery') !== 'paused' &&
@@ -10,14 +12,15 @@ export function ValleyExhibit({ raptorLook, onRaptorLook }) {
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
   const [study, setStudy] = useState(false)
-  const [pose, setPose] = useState('Idle')
-  const [modelStatus, setModelStatus] = useState('idle')
+  const [species, setSpecies] = useState('raptor')
+  const [pose, setPose] = useState('rest')
+  const [modelStatus, setModelStatus] = useState({})
   const presentation = useRef(null)
 
   useEffect(() => {
-    presentation.current = [raptorLook, study, pose]
+    presentation.current = [modelLooks, study, pose, species]
     scene.current?.setPresentation(...presentation.current)
-  }, [raptorLook, study, pose])
+  }, [modelLooks, study, pose, species])
 
   useEffect(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -41,7 +44,9 @@ export function ValleyExhibit({ raptorLook, onRaptorLook }) {
       try {
         const { LobbyScene3D } = await import('../game/renderer3d')
         if (!active) return
-        scene.current = new LobbyScene3D(canvas.current, setModelStatus)
+        scene.current = new LobbyScene3D(canvas.current, (type, status) => {
+          setModelStatus((previous) => ({ ...previous, [type]: status }))
+        })
         scene.current.setPresentation(...presentation.current)
         scene.current.setRunning(live)
         setReady(true)
@@ -71,7 +76,7 @@ export function ValleyExhibit({ raptorLook, onRaptorLook }) {
   }, [live, visible, study])
 
   return (
-    <figure className={`valley-exhibit${study ? ' raptor-study' : ''}`}>
+    <figure className={`valley-exhibit${study ? ' specimen-study' : ''}`}>
       <div className={`valley-backdrop ${live && visible ? 'moving' : ''}`} aria-hidden="true">
       <svg className="valley-cover" viewBox="0 0 480 320" preserveAspectRatio="xMidYMid slice" role="img" aria-label="An ochre sun rising over the nesting valley">
         <defs>
@@ -96,9 +101,9 @@ export function ValleyExhibit({ raptorLook, onRaptorLook }) {
       <canvas ref={canvas} className={`valley-live ${ready ? 'ready' : ''}`} aria-hidden="true" />
       </div>
       <figcaption>
-        <span>{error || (study ? 'Plate II · Velociraptor' : 'Plate I · Nesting grounds')}</span>
+        <span>{error || (study ? `Field specimen · ${SPECIMENS[species].plate}` : 'Plate I · Nesting grounds')}</span>
         <button type="button" aria-pressed={study} onClick={() => { setError(''); setStudy(!study) }}>
-          {study ? 'Back to valley' : 'Raptor study'}
+          {study ? 'Back to valley' : 'Dinosaur study'}
         </button>
         <button type="button" aria-pressed={live} onClick={() => {
           setError('')
@@ -109,9 +114,12 @@ export function ValleyExhibit({ raptorLook, onRaptorLook }) {
         </button>
         {study && (
           <div className="specimen-options">
-            <RaptorSwitch look={raptorLook} onChange={onRaptorLook} status={modelStatus} />
+            <label>Species <select value={species} onChange={(e) => setSpecies(e.target.value)}>
+              {UNIT_LIST.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+            </select></label>
+            <ModelSwitch species={species} looks={modelLooks} onChange={onModelLook} status={modelStatus[species]} />
             <label>Motion <select value={pose} onChange={(e) => setPose(e.target.value)}>
-              <option>Idle</option><option>Run</option><option>Bite</option>
+              {['rest','move','act'].map((value,i) => <option key={value} value={value}>{SPECIMENS[species].clips[i]}</option>)}
             </select></label>
           </div>
         )}

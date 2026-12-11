@@ -4,7 +4,8 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "art:raptor": "node tools/sculpt-raptor.mjs",
+    "art:raptor": "node tools/sculpt-dinos.mjs raptor",
+    "art:herd": "node tools/sculpt-dinos.mjs",
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",

@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { RaptorModels } from './raptorModel.js'
+import { DinoModels } from './dinoModels.js'
+import { lobbyHerdTracks, lobbyPose } from './lobbyHerd.js'
+import { PTERANODON_ALTITUDE, SPECIMENS, UNIT_VISUAL_SCALE } from './specimens.js'
 import {
   BUILDING_TYPES,
   CAMP_BASE_RADIUS,
@@ -18,9 +20,6 @@ import {
 const W = WORLD_WIDTH
 const H = WORLD_HEIGHT
 const GROUND_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
-const PTERANODON_ALTITUDE = 58
-// Rigs are drawn slightly larger than their gameplay radius for readability (like AoE unit scaling)
-const UNIT_VISUAL_SCALE = 1.25
 const TRAIL_PAIRS = [
   [0, 4], [4, 1], [0, 6], [6, 2], [2, 5], [5, 3], [3, 7], [7, 1],
   [6, 8], [8, 4], [8, 9], [9, 5], [9, 7], [6, 9], [8, 7],
@@ -871,14 +870,6 @@ function buildTriceratops(rig, parts, team, wild) {
     parts.legs.push(addLimb(rig, nodes, limbMat, z, 0.45))
   }
 
-  const aura = new THREE.Mesh(
-    new THREE.RingGeometry(UNIT_TYPES.triceratops.shieldRadius - 3, UNIT_TYPES.triceratops.shieldRadius, 48),
-    new THREE.MeshBasicMaterial({ color: team, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }),
-  )
-  aura.rotation.x = -Math.PI / 2
-  aura.position.y = 0.8
-  aura.scale.setScalar(1 / UNIT_VISUAL_SCALE)
-  rig.add(aura)
 }
 
 function addSkinnedMesh(parent, mesh, outline) {
@@ -951,7 +942,7 @@ function buildPteranodon(rig, parts, team) {
   }
 }
 
-function createStylizedDinoMesh(unitType, factionHex, isWild, raptors) {
+function createStylizedDinoMesh(unitType, factionHex, isWild, models) {
   if (EXTERNAL_GLB_MODELS.has(unitType)) {
     const clone = EXTERNAL_GLB_MODELS.get(unitType).clone(true)
     clone.traverse((child) => {
@@ -959,8 +950,8 @@ function createStylizedDinoMesh(unitType, factionHex, isWild, raptors) {
     })
     return { rig: clone, parts: {} }
   }
-  if (unitType === 'raptor' && raptors) {
-    return raptors.wrap(() => createStylizedDinoMesh('raptor', factionHex, isWild), factionHex, UNIT_VISUAL_SCALE)
+  if (models) {
+    return models.wrap(unitType, () => createStylizedDinoMesh(unitType, factionHex, isWild), factionHex, UNIT_VISUAL_SCALE)
   }
   const rig = new THREE.Group()
   const parts = {}
@@ -989,8 +980,9 @@ function createStylizedDinoMesh(unitType, factionHex, isWild, raptors) {
     buildBiped(rig, parts, 'trex', { scale: 1, teeth: true, stripes: true, skin: '#5d6e3a', belly: '#b3a774', team: factionHex })
   }
   rig.scale.setScalar(UNIT_VISUAL_SCALE)
-  if (unitType === 'raptor') {
-    return { rig, parts, dispose() {
+  return {
+    rig, parts,
+    dispose() {
       rig.removeFromParent()
       const owned = new Set()
       rig.traverse((part) => {
@@ -999,19 +991,26 @@ function createStylizedDinoMesh(unitType, factionHex, isWild, raptors) {
         owned.add(part.material)
       })
       for (const resource of owned) resource.dispose()
-    } }
+    },
   }
-  return { rig, parts }
 }
 
 function animateRig(entry, u, dt) {
   const { parts, rig } = entry
-  if (parts.raptor) {
-    if (!parts.raptor.update(u, dt)) animateRig(parts.raptor.classic, u, dt)
+  if (parts.specimen) {
+    if (!parts.specimen.update(u, dt)) animateRig(parts.specimen.classic, u, dt)
     return
   }
+  if (parts.carryMesh) {
+    parts.carryMesh.visible = u.carryAmount > 0 && Boolean(u.carryType)
+    if (parts.carryMesh.visible) {
+      const color = u.carryType === 'food' ? '#ef4444' : u.carryType === 'wood' ? '#9a6332' : '#d4d4d8'
+      parts.carryMesh.material.color.set(color)
+      parts.carryMesh.material.emissive.set(color)
+    }
+  }
   const speed = Math.hypot(u.vx || 0, u.vy || 0)
-  const moving = speed > 5
+  const moving = u.displayWalking ?? (speed > 5)
   const ph = u.animPhase || 0
   if (parts.tail) {
     parts.tail.rotation.y = Math.sin(ph * 0.9) * (moving ? 0.25 : 0.1)
@@ -1626,10 +1625,10 @@ function BLOB_TEX() {
 
 // ==================== IN-GAME 3D RENDERER ====================
 export class Renderer3D {
-  constructor(canvas, fog, engine, seed, onRaptorStatus) {
+  constructor(canvas, fog, engine, seed, onModelStatus) {
     this.canvas = canvas
     this.fog = fog
-    this.raptors = new RaptorModels(onRaptorStatus, fowify)
+    this.models = new DinoModels(onModelStatus, fowify)
     this.renderer = createBaseRenderer(canvas)
     const world = buildWorld(this.renderer, { camps: engine.camps, resources: engine.resources, seed })
     Object.assign(this, world)
@@ -1747,8 +1746,8 @@ export class Renderer3D {
     ]
   }
 
-  syncAndRender({ width, height, camera, fog, engine, selectedUnitIds, previewUnitIds, selectedCampId, selectedBuildingId, buildGhost, fogUpdated, dt, raptorLook }) {
-    this.raptors.setLook(raptorLook)
+  syncAndRender({ width, height, camera, fog, engine, selectedUnitIds, previewUnitIds, selectedCampId, selectedBuildingId, buildGhost, fogUpdated, dt, modelLooks }) {
+    this.models.setLooks(modelLooks)
     this.resize(width, height)
     this.updateCamera(camera)
     if (fogUpdated && this.fogTex) this.fogTex.needsUpdate = true
@@ -1848,10 +1847,17 @@ export class Renderer3D {
       if (!entry) {
         const f = engine.getFaction(u.factionId)
         const spec = UNIT_TYPES[u.type]
-        const { rig, parts } = createStylizedDinoMesh(u.type, f?.color || '#8a6b44', u.factionId === WILD_FACTION_ID, this.raptors)
+        const { rig, parts } = createStylizedDinoMesh(u.type, f?.color || '#8a6b44', u.factionId === WILD_FACTION_ID, this.models)
         const root = new THREE.Group()
         root.add(rig)
         attachUnitDecor(root, spec, u.type)
+        if (u.type === 'triceratops') {
+          const aura = new THREE.Mesh(new THREE.RingGeometry(spec.shieldRadius - 3, spec.shieldRadius, 48),
+            new THREE.MeshBasicMaterial({ color: f.color, transparent: true, opacity: .28, side: THREE.DoubleSide, depthWrite: false }))
+          aura.rotation.x = -Math.PI / 2
+          aura.position.y = .8
+          root.add(aura)
+        }
         const selRing = new THREE.Mesh(
           new THREE.RingGeometry(spec.radius + 3, spec.radius + 6.5, 40),
           new THREE.MeshBasicMaterial({ color: '#fef08a', side: THREE.DoubleSide, depthWrite: false }),
@@ -1882,15 +1888,6 @@ export class Renderer3D {
       entry.root.position.set(u.x + Math.cos(u.angle) * lunge, 0, u.y + Math.sin(u.angle) * lunge)
       entry.rig.rotation.y = -u.angle
       animateRig(entry, u, dt)
-      if (entry.parts.carryMesh) {
-        const carrying = u.carryAmount > 0 && u.carryType
-        entry.parts.carryMesh.visible = Boolean(carrying)
-        if (carrying) {
-          const c = u.carryType === 'food' ? '#ef4444' : u.carryType === 'wood' ? '#9a6332' : '#d4d4d8'
-          entry.parts.carryMesh.material.color.set(c)
-          entry.parts.carryMesh.material.emissive.set(c)
-        }
-      }
       const isSel = selectedUnitIds.has(u.id) || Boolean(previewUnitIds?.has(u.id))
       entry.selRing.visible = isSel
       const hpBucket = Math.round((u.hp / u.maxHp) * 20)
@@ -1904,7 +1901,7 @@ export class Renderer3D {
     }
     for (const [id, entry] of this.unitEntries) {
       if (!activeUnitIds.has(id)) {
-        entry.parts.raptor?.dispose()
+        entry.parts.specimen?.dispose()
         this.scene.remove(entry.root)
         entry.hpMat.map?.dispose()
         entry.hpMat.dispose()
@@ -2003,36 +2000,36 @@ export class Renderer3D {
     FOW.fowEnabled.value = 0
     FOW.fowMap.value = EMPTY_TEX
     this.fogTex?.dispose()
-    this.raptors.dispose()
+    this.models.dispose()
     disposeScene(this.scene, this.renderer, this.disposables)
   }
 }
 
 // ==================== LIVE 3D LOBBY BACKGROUND ====================
 export class LobbyScene3D {
-  constructor(canvas, onRaptorStatus) {
+  constructor(canvas, onModelStatus) {
     this.canvas = canvas
-    this.raptors = new RaptorModels((status) => {
-      onRaptorStatus(status)
+    this.models = new DinoModels((type, status) => {
+      onModelStatus(type, status)
       if (status === 'ready' && !this.running && !document.hidden) this.draw(0)
     })
-    // A little specimen diorama, not a second battlefield with a 4K atlas and shadow map.
+    // The diorama only needs a ground patch and the herd, not the battlefield's 4K atlas or shadow map.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' })
     this.scene = new THREE.Scene()
     this.scene.fog = new THREE.Fog('#aaa885', 220, 575)
-    this.camera = new THREE.PerspectiveCamera(34, 1, 1, 1500)
+    this.camera = new THREE.PerspectiveCamera(34, 1, 1, 2800)
     this.scene.add(new THREE.HemisphereLight('#fff0ce', '#66724a', 1.75))
     const sun = new THREE.DirectionalLight('#fff0cb', 2)
     sun.position.set(-80, 120, 45)
     this.scene.add(sun)
 
-    const ground = new THREE.PlaneGeometry(900, 520, 48, 28).rotateX(-Math.PI / 2)
+    const ground = new THREE.PlaneGeometry(1200, 900, 60, 42).rotateX(-Math.PI / 2)
     const pos = ground.attributes.position
     const colors = []
     const moss = new THREE.Color('#738652'), clay = new THREE.Color('#a59167'), tint = new THREE.Color()
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), z = pos.getZ(i)
-      const ridge = THREE.MathUtils.smoothstep(Math.hypot(x, z), 100, 270)
+      const ridge = THREE.MathUtils.smoothstep(Math.hypot(x, z), 215, 365)
       const grain = .5 + .5 * Math.sin(x * .044 + z * .024) * Math.cos(z * .038)
       pos.setY(i, -.6 + ridge * (4 + 30 * grain))
       tint.copy(moss).lerp(clay, grain * .65)
@@ -2044,18 +2041,18 @@ export class LobbyScene3D {
     const pond = new THREE.Mesh(new THREE.CircleGeometry(1, 18), std('#5f9390', { roughness: .3 }))
     pond.rotation.x = -Math.PI / 2
     pond.scale.set(23, 12, 1)
-    pond.position.set(44, 0, 9)
+    pond.position.set(17, 0, -4)
     this.scenery = new THREE.Group()
     this.scene.add(this.scenery)
     this.scenery.add(pond)
     this.ripple = new THREE.Mesh(new THREE.RingGeometry(.961, 1, 32),
       new THREE.MeshBasicMaterial({ color: '#f1dfae', transparent: true, depthWrite: false }))
     this.ripple.rotation.x = -Math.PI / 2
-    this.ripple.position.set(43, .2, 9)
+    this.ripple.position.set(16, .2, -4)
     this.scenery.add(this.ripple)
     const trees = new THREE.InstancedMesh(cycadGeometry(), std('#fff', { vertexColors: true }), 7)
     const dummy = new THREE.Object3D()
-    ;[[-65,-26],[-47,-37],[-20,-44],[35,-43],[74,-32],[76,-16],[-85,4]].forEach(([x,z], i) => {
+    ;[[-177,-69],[-151,-143],[-64,-155],[35,-161],[171,-132],[187,-34],[-169,36]].forEach(([x,z], i) => {
       dummy.position.set(x, 0, z)
       dummy.rotation.y = i
       dummy.scale.setScalar(.6 + (i % 3) * .17)
@@ -2066,20 +2063,25 @@ export class LobbyScene3D {
     const grove = new THREE.InstancedMesh(coniferGeometry(), std('#fff', { vertexColors: true }), 32)
     const rand = mulberry32(77)
     for (let i = 0; i < grove.count; i++) {
-      dummy.position.set((rand() - .5) * 350, 1, -60 - rand() * 48)
+      dummy.position.set((rand() - .5) * 510, 1, -162 - rand() * 55)
       dummy.rotation.y = rand() * Math.PI
       dummy.scale.setScalar(.6 + rand() * .65)
       dummy.updateMatrix()
       grove.setMatrixAt(i, dummy.matrix)
     }
     this.scenery.add(grove)
-    this.actors = ['triceratops', 'raptor', 'pteranodon'].map((type, i) => {
-      const { rig, parts } = createStylizedDinoMesh(type, NEON_COLORS[i].hex, false, this.raptors)
+    this.actors = lobbyHerdTracks().map((track, i) => {
+      const { type } = track
+      const { rig, parts } = createStylizedDinoMesh(type, NEON_COLORS[i].hex, false, this.models)
       const root = new THREE.Group()
       root.add(rig)
-      attachUnitDecor(root, UNIT_TYPES[type], type)
+      const shadow = attachUnitDecor(root, UNIT_TYPES[type], type)
+      if (track.flightY) {
+        shadow.position.set(13, .5, 9)
+        shadow.material.opacity = .68
+      }
       this.scene.add(root)
-      return { root, rig, parts, type, animPhase: i * 2, vx: 10, vy: 0 }
+      return { root, rig, parts, type, track, animPhase: i * 2, vx: 0, vy: 0 }
     })
     this.elapsed = 0
     this.studyTime = 0
@@ -2097,13 +2099,14 @@ export class LobbyScene3D {
     }
   }
 
-  setPresentation(look, study, pose) {
+  setPresentation(looks, study, pose, species = 'raptor') {
     if (this.study !== study) this.lastW = 0
-    if (this.study !== study || this.pose !== pose) this.studyTime = 0
+    if (this.study !== study || this.pose !== pose || this.species !== species) this.studyTime = 0
     this.study = study
+    this.species = species
     this.scenery.visible = !study
     this.pose = pose
-    this.raptors.setLook(look)
+    this.models.setLooks(looks)
     if (!this.running && !document.hidden) this.draw(0)
   }
 
@@ -2131,49 +2134,60 @@ export class LobbyScene3D {
         this.camera.clearViewOffset()
         this.camera.aspect = w / h
       } else {
-        this.camera.setViewOffset(w, h, -w * (w > 720 ? .24 : .22), h * (w > 720 ? -.035 : -.15), w, h)
+        this.camera.setViewOffset(w, h, -w * (w > 720 ? .075 : .03), h * (w > 720 ? -.035 : -.12), w, h)
       }
       this.camera.updateProjectionMatrix()
     }
 
-    const a = .35 + Math.sin(this.elapsed * .08) * .2
-    const distance = Math.max(220, 320 / this.camera.aspect)
+    const a = .12 + Math.sin(this.elapsed * .075) * .1
+    const distance = Math.max(360, Math.min(1250, 665 / this.camera.aspect))
     this.camera.position.set(Math.sin(a) * distance, distance * .48, Math.cos(a) * distance)
-    this.camera.lookAt(0, 17, 0)
+    this.camera.lookAt(0, 30, -7)
+    this.scene.fog.near = distance * 1.1 + 30
+    this.scene.fog.far = distance * 1.1 + 365
     if (this.study) {
       this.studyTime += dt
-      const distance = Math.max(93, 177 / this.camera.aspect)
-      this.camera.position.set(-5 + distance * .22, 16 + distance * .20, distance * .96)
-      this.camera.lookAt(-5, 16, 0)
+      const meta = SPECIMENS[this.species]
+      const focus = this.species === 'pteranodon' ? PTERANODON_ALTITUDE * UNIT_VISUAL_SCALE : meta.height * .44
+      const flyer = this.species === 'pteranodon'
+      const yaw = flyer ? 1.05 : this.species === 'triceratops' ? .66 : .23
+      const dist = Math.max(meta.height * (flyer ? 1.4 : 1.9), meta.radius * 3.25 / this.camera.aspect)
+      this.camera.position.set(-4 + dist * Math.sin(yaw), focus + dist * (flyer ? .46 : .25), dist * Math.cos(yaw))
+      this.camera.lookAt(-4, focus, 0)
     }
     const wave = (this.elapsed * .38) % 1
     this.ripple.scale.set(4 + 16 * wave, 2 + 8 * wave, 1)
     this.ripple.material.opacity = .42 * Math.sin(wave * Math.PI)
-    this.actors.forEach((act, i) => {
-      act.root.visible = !this.study || act.type === 'raptor'
+    this.actors.forEach((act) => {
+      act.root.visible = !this.study || act.type === this.species
       if (!act.root.visible) return
+      act.rig.position.y = !this.study && act.track.flightY
+        ? act.track.flightY - PTERANODON_ALTITUDE * UNIT_VISUAL_SCALE : 0
       if (this.study) {
         act.root.position.set(0, 0, 0)
         act.angle = 0
         act.rig.rotation.y = 0
-        act.vx = this.pose === 'Run' ? 85 : 0
+        act.vx = this.pose === 'move' ? UNIT_TYPES[act.type].speed * .6 : 0
+        act.displayWalking = this.pose === 'move'
         act.vy = 0
-        act.attackAnim = this.pose === 'Bite' ? Math.max(0, 1 - (this.studyTime % 1.35) * 3.6) : 0
+        act.attackAnim = this.pose === 'act' ? Math.max(0, 1 - (this.studyTime % 1.6) * 3.6) : 0
+        act.carryType = this.pose === 'act' && act.type === 'forager' ? ['food', 'wood', 'stone'][Math.floor(this.studyTime / 3) % 3] : null
+        act.carryAmount = act.carryType ? 10 : 0
         act.animPhase += dt * (act.vx ? 10 : 1.3)
         animateRig(act, act, dt)
         return
       }
-      const phase = this.elapsed * (.19 + .08 * i) + i * 1.7
-      const stride = i === 2 ? 72 : 26
-      act.root.position.set((i - 1) * 16 + Math.sin(phase) * stride, 0, Math.cos(phase) * 14 + (1 - i) * 13)
-      act.rig.rotation.y = Math.atan2(Math.sin(phase) * 14, Math.cos(phase) * stride)
-      act.angle = -act.rig.rotation.y
-      if (act.type === 'raptor') {
-        act.vx = Math.cos(phase) * stride * (.19 + .08 * i)
-        act.vy = -Math.sin(phase) * 14 * (.19 + .08 * i)
-      }
+      const { x, z, vx, vz, angle } = lobbyPose(act.track, this.elapsed)
+      act.root.position.set(x, 0, z)
+      act.displayWalking = true
+      act.rig.rotation.y = -angle
+      act.angle = angle
+      act.vx = vx
+      act.vy = vz
+      act.carryType = act.type === 'forager' ? 'wood' : null
+      act.carryAmount = act.carryType ? 10 : 0
       act.attackAnim = 0
-      act.animPhase += dt * (i === 0 ? 2 : 5)
+      act.animPhase += dt * (act.type === 'triceratops' || act.type === 'trex' ? 2 : 5)
       animateRig(act, act, dt)
     })
     this.renderer.render(this.scene, this.camera)
@@ -2181,7 +2195,7 @@ export class LobbyScene3D {
 
   dispose() {
     cancelAnimationFrame(this.rafId)
-    this.raptors.dispose()
+    this.models.dispose()
     disposeScene(this.scene, this.renderer)
   }
 }

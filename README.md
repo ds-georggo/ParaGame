@@ -16,15 +16,23 @@ Prehistoric real-time strategy browser game inspired by Age of Empires II — co
 
 Choose **Play solo** for a skirmish, **Multiplayer** to join friends, or **Learn to play** for guided practice. The lesson advances when you select a Forager, deliver wood, hatch a Raptor and capture a nest. Rival clans wait during practice; the practice nest has no feral guards. Leave at any time or start a fresh solo match after the lesson.
 
-The menu paints over an illustrated valley immediately. A small animated 3D herd loads behind it after the browser is idle, not as a prerequisite for playing. Scenery is capped at 24 FPS, pauses in hidden tabs and starts still for reduced-motion or data-saving preferences. **Pause scenery** keeps the current view. Commander settings and the field guide open on demand; invite links open straight into the room.
+The menu paints over an illustrated valley immediately. The animated herd loads after the browser is idle, not as a prerequisite for playing. Scenery is capped at 24 FPS, pauses in hidden tabs and starts still for reduced-motion or data-saving preferences. **Pause scenery** keeps the current view. The four ground animals roam in staggered, non-overlapping territories sized for their entire silhouettes, not just their feet. The flyer's wing envelope clears even the tallest ground animal. These are lobby-only bounds; combat and pathfinding use their original rules.
 
-### Velociraptor field study
+### Dinosaur field study
 
-Select **Raptor study** in the lobby to compare **Classic** and **Feathered** at the same camera angle. Choose **Idle**, **Run**, or **Bite** to inspect the motion. During play, select a Raptor (or press **Space** with your starter army) and use the same switch in **Field notes** at normal game zoom. This choice is local: orders, hit radius, stats, and multiplayer snapshots do not change.
+Open **Dinosaur study**, choose a species, then compare its original and sculpted models with the same camera and light. The motion selector previews each species' three clips:
 
-The feathered model, *Ochreplume*, is original ParaGame artwork. Its [game asset](./src/assets/models/ochre-raptor.glb) contains the weighted skeleton, painted flank atlas and three animation clips. Only the feather crest takes the clan colour. Other species still use their existing models. The asset loads on demand; the classic rig remains playable while loading or on a load error.
+| Species | Field model | Motions |
+| --- | --- | --- |
+| Forager (Compy) | Reedrunner · pack saddle and three cargo props | Idle, Scurry, Forage |
+| Velociraptor | Ochreplume · feather fans and sickle claws | Idle, Run, Bite |
+| Triceratops | Copperfrill · painted frill and curved brow horns | Idle, March, Charge |
+| Pteranodon | Windcrest · jointed wing membranes and a toothless beak | Glide, Flap, Dive |
+| T-Rex | Basaltjaw · broad skull, heavy jaw and three-toed feet | Idle, Stride, Stomp |
 
-To edit or regenerate the asset, run `npm run art:raptor` with Node 20.17+ after modifying the [offline sculpt and animation source](./tools/sculpt-raptor.mjs). No external models or texture services are required.
+In a match, select one species and use the same switch in **Field notes** at normal zoom. Choices are local and independent per species. The five original [GLB assets](./src/assets/models) load on demand; each instance has its own skeleton and mixer. The classic rig remains playable during loading or on an asset error.
+
+Run `npm run art:herd` on Node 20.17+ to reproduce all assets from the [offline exporter](./tools/sculpt-dinos.mjs) and [species sculpts](./tools/herd-sculpts.mjs). Pass a species ID after `--` to bake just one. The exporter checks posed mesh extents against the [lobby envelopes](./src/game/specimens.js); no external models or texture services are required.
 
 ### Visual design references
 

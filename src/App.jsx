@@ -17,7 +17,8 @@ function App() {
   const clientId = useMemo(() => getOrCreateClientId(), [])
   const [matchConfig, setMatchConfig] = useState(null)
   const [matchNonce, setMatchNonce] = useState(0)
-  const [raptorLook, setRaptorLook] = useState('feathered')
+  const [modelLooks, setModelLooks] = useState({})
+  const chooseModel = (species, look) => setModelLooks((previous) => ({ ...previous, [species]: look }))
 
   const handleStartMatch = (config) => {
     setMatchConfig(config)
@@ -41,8 +42,8 @@ function App() {
           key={matchNonce}
           matchConfig={matchConfig}
           clientId={clientId}
-          raptorLook={raptorLook}
-          onRaptorLook={setRaptorLook}
+          modelLooks={modelLooks}
+          onModelLook={chooseModel}
           onExitToLobby={() => setMatchConfig(null)}
           onPlayAgain={handlePlayAgain}
         />
@@ -50,7 +51,7 @@ function App() {
     )
   }
 
-  return <Lobby clientId={clientId} onStartMatch={handleStartMatch} raptorLook={raptorLook} onRaptorLook={setRaptorLook} />
+  return <Lobby clientId={clientId} onStartMatch={handleStartMatch} modelLooks={modelLooks} onModelLook={chooseModel} />
 }
 
 export default App
