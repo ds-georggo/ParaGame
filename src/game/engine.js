@@ -387,7 +387,7 @@ export class GameEngine {
       const faction = this.getFaction(factionId)
       if (faction && factionId !== WILD_FACTION_ID) faction.dinosSpawned += 1
       if (factionId === this.localFactionId) {
-        this.scenarioState.unitsTrained[type] = (this.scenarioState.unitsTrained[type] || 0) + 1
+        this.scenarioState.unitsTrained[unitType] = (this.scenarioState.unitsTrained[unitType] || 0) + 1
       }
     }
     return unit
