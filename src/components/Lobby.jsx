@@ -40,7 +40,7 @@ function buildFourFactionRoster(humans) {
   return roster
 }
 
-export function Lobby({ clientId, onStartMatch }) {
+export function Lobby({ clientId, onStartMatch, raptorLook, onRaptorLook }) {
   const initialRoomFromUrl = useMemo(() => getRoomCodeFromUrl(), [])
   const [playerName, setPlayerName] = useState(
     () => localStorage.getItem('paragame_name') || 'DinoCommander',
@@ -368,7 +368,7 @@ export function Lobby({ clientId, onStartMatch }) {
               </section>
             )}
           </div>
-          <ValleyExhibit />
+          <ValleyExhibit raptorLook={raptorLook} onRaptorLook={onRaptorLook} />
         </div>
         <div className="landing-details">
           <details>

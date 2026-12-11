@@ -19,6 +19,7 @@ import { createTerrainCanvas } from '../game/terrain'
 import { createRoomChannel, supabase } from '../lib/supabase'
 import { DinoIcon } from './DinoIcons'
 import { CommandPanel } from './CommandPanel'
+import { RaptorSwitch } from './RaptorSwitch'
 
 const MINI_W = 210
 const MINI_H = 150
@@ -64,7 +65,7 @@ function formatTime(sec) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) {
+export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, raptorLook, onRaptorLook }) {
   const canvasRef = useRef(null)
   const miniRef = useRef(null)
   const renderer3dRef = useRef(null)
@@ -90,6 +91,9 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
   const lastClickRef = useRef({ time: 0, unitId: null })
   const idleCursorRef = useRef(0)
   const practiceNest = useRef(null)
+  const lookRef = useRef(raptorLook)
+  const [modelStatus, setModelStatus] = useState('idle')
+  useEffect(() => { lookRef.current = raptorLook }, [raptorLook])
 
   const localId = matchConfig.localFactionId
   const isAuthority = matchConfig.mode === 'singleplayer' || matchConfig.hostClientId === clientId
@@ -208,7 +212,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
     // Mount true Three.js 3D WebGL renderer
     const r3d = canvasRef.current
-      ? new Renderer3D(canvasRef.current, fog, engine, matchConfig.seed || 1337)
+      ? new Renderer3D(canvasRef.current, fog, engine, matchConfig.seed || 1337, setModelStatus)
       : null
     renderer3dRef.current = r3d
 
@@ -312,6 +316,8 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
         if (fogUpdated) fog.update(engine, localId)
 
         r3d.syncAndRender({
+          dt,
+          raptorLook: lookRef.current,
           width: cssW,
           height: cssH,
           camera: cam,
@@ -911,6 +917,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
   const prodCamp = getProdCamp()
   const selUnits = engine ? engine.units.filter((u) => selectedIdsRef.current.has(u.id)) : []
+  const inspectingRaptor = selUnits.some((u) => u.type === 'raptor')
   const selBuilding = engine?.buildings.find((b) => b.id === selectedBuildingRef.current) || null
   const selCamp = engine?.camps.find((c) => c.id === selectedCampRef.current) || null
   const hasForager = engine ? engine.units.some((u) => u.factionId === localId && u.type === 'forager') : false
@@ -1117,7 +1124,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
           </section>
 
           <section className="inspector" aria-label="Selection inspector">
-            <header className="hud-heading"><h2>Field notes</h2><span>{selBuilding ? 'Structure' : selUnits.length ? 'Herd' : 'Great Nest'}</span></header>
+            <header className={`hud-heading${inspectingRaptor ? ' has-raptor' : ''}`}>
+              <h2>Field notes</h2>
+              {inspectingRaptor
+                ? <RaptorSwitch look={raptorLook} onChange={onRaptorLook} status={modelStatus} />
+                : <span>{selBuilding ? 'Structure' : selUnits.length ? 'Herd' : 'Great Nest'}</span>}
+            </header>
             {selBuilding ? (
               <div className="insp-main">
                 <div className="insp-portrait">

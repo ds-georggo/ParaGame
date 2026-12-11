@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { RaptorModels } from './raptorModel.js'
 import {
   BUILDING_TYPES,
   CAMP_BASE_RADIUS,
@@ -950,13 +951,16 @@ function buildPteranodon(rig, parts, team) {
   }
 }
 
-function createStylizedDinoMesh(unitType, factionHex, isWild = false) {
+function createStylizedDinoMesh(unitType, factionHex, isWild, raptors) {
   if (EXTERNAL_GLB_MODELS.has(unitType)) {
     const clone = EXTERNAL_GLB_MODELS.get(unitType).clone(true)
     clone.traverse((child) => {
       if (child.isMesh) shade(child)
     })
     return { rig: clone, parts: {} }
+  }
+  if (unitType === 'raptor' && raptors) {
+    return raptors.wrap(() => createStylizedDinoMesh('raptor', factionHex, isWild), factionHex, UNIT_VISUAL_SCALE)
   }
   const rig = new THREE.Group()
   const parts = {}
@@ -985,11 +989,27 @@ function createStylizedDinoMesh(unitType, factionHex, isWild = false) {
     buildBiped(rig, parts, 'trex', { scale: 1, teeth: true, stripes: true, skin: '#5d6e3a', belly: '#b3a774', team: factionHex })
   }
   rig.scale.setScalar(UNIT_VISUAL_SCALE)
+  if (unitType === 'raptor') {
+    return { rig, parts, dispose() {
+      rig.removeFromParent()
+      const owned = new Set()
+      rig.traverse((part) => {
+        if (!part.isMesh) return
+        if (part.geometry !== SPHERE) owned.add(part.geometry)
+        owned.add(part.material)
+      })
+      for (const resource of owned) resource.dispose()
+    } }
+  }
   return { rig, parts }
 }
 
-function animateRig(entry, u) {
+function animateRig(entry, u, dt) {
   const { parts, rig } = entry
+  if (parts.raptor) {
+    if (!parts.raptor.update(u, dt)) animateRig(parts.raptor.classic, u, dt)
+    return
+  }
   const speed = Math.hypot(u.vx || 0, u.vy || 0)
   const moving = speed > 5
   const ph = u.animPhase || 0
@@ -1606,9 +1626,10 @@ function BLOB_TEX() {
 
 // ==================== IN-GAME 3D RENDERER ====================
 export class Renderer3D {
-  constructor(canvas, fog, engine, seed = 1337) {
+  constructor(canvas, fog, engine, seed, onRaptorStatus) {
     this.canvas = canvas
     this.fog = fog
+    this.raptors = new RaptorModels(onRaptorStatus, fowify)
     this.renderer = createBaseRenderer(canvas)
     const world = buildWorld(this.renderer, { camps: engine.camps, resources: engine.resources, seed })
     Object.assign(this, world)
@@ -1726,7 +1747,8 @@ export class Renderer3D {
     ]
   }
 
-  syncAndRender({ width, height, camera, fog, engine, selectedUnitIds, previewUnitIds, selectedCampId, selectedBuildingId, buildGhost, fogUpdated }) {
+  syncAndRender({ width, height, camera, fog, engine, selectedUnitIds, previewUnitIds, selectedCampId, selectedBuildingId, buildGhost, fogUpdated, dt, raptorLook }) {
+    this.raptors.setLook(raptorLook)
     this.resize(width, height)
     this.updateCamera(camera)
     if (fogUpdated && this.fogTex) this.fogTex.needsUpdate = true
@@ -1826,7 +1848,7 @@ export class Renderer3D {
       if (!entry) {
         const f = engine.getFaction(u.factionId)
         const spec = UNIT_TYPES[u.type]
-        const { rig, parts } = createStylizedDinoMesh(u.type, f?.color || '#8a6b44', u.factionId === WILD_FACTION_ID)
+        const { rig, parts } = createStylizedDinoMesh(u.type, f?.color || '#8a6b44', u.factionId === WILD_FACTION_ID, this.raptors)
         const root = new THREE.Group()
         root.add(rig)
         attachUnitDecor(root, spec, u.type)
@@ -1859,7 +1881,7 @@ export class Renderer3D {
       const lunge = (u.attackAnim || 0) * 7
       entry.root.position.set(u.x + Math.cos(u.angle) * lunge, 0, u.y + Math.sin(u.angle) * lunge)
       entry.rig.rotation.y = -u.angle
-      animateRig(entry, u)
+      animateRig(entry, u, dt)
       if (entry.parts.carryMesh) {
         const carrying = u.carryAmount > 0 && u.carryType
         entry.parts.carryMesh.visible = Boolean(carrying)
@@ -1882,6 +1904,7 @@ export class Renderer3D {
     }
     for (const [id, entry] of this.unitEntries) {
       if (!activeUnitIds.has(id)) {
+        entry.parts.raptor?.dispose()
         this.scene.remove(entry.root)
         entry.hpMat.map?.dispose()
         entry.hpMat.dispose()
@@ -1980,14 +2003,19 @@ export class Renderer3D {
     FOW.fowEnabled.value = 0
     FOW.fowMap.value = EMPTY_TEX
     this.fogTex?.dispose()
+    this.raptors.dispose()
     disposeScene(this.scene, this.renderer, this.disposables)
   }
 }
 
 // ==================== LIVE 3D LOBBY BACKGROUND ====================
 export class LobbyScene3D {
-  constructor(canvas) {
+  constructor(canvas, onRaptorStatus) {
     this.canvas = canvas
+    this.raptors = new RaptorModels((status) => {
+      onRaptorStatus(status)
+      if (status === 'ready' && !this.running && !document.hidden) this.draw(0)
+    })
     // A little specimen diorama, not a second battlefield with a 4K atlas and shadow map.
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' })
     this.scene = new THREE.Scene()
@@ -2017,12 +2045,14 @@ export class LobbyScene3D {
     pond.rotation.x = -Math.PI / 2
     pond.scale.set(23, 12, 1)
     pond.position.set(44, 0, 9)
-    this.scene.add(pond)
+    this.scenery = new THREE.Group()
+    this.scene.add(this.scenery)
+    this.scenery.add(pond)
     this.ripple = new THREE.Mesh(new THREE.RingGeometry(.961, 1, 32),
       new THREE.MeshBasicMaterial({ color: '#f1dfae', transparent: true, depthWrite: false }))
     this.ripple.rotation.x = -Math.PI / 2
     this.ripple.position.set(43, .2, 9)
-    this.scene.add(this.ripple)
+    this.scenery.add(this.ripple)
     const trees = new THREE.InstancedMesh(cycadGeometry(), std('#fff', { vertexColors: true }), 7)
     const dummy = new THREE.Object3D()
     ;[[-65,-26],[-47,-37],[-20,-44],[35,-43],[74,-32],[76,-16],[-85,4]].forEach(([x,z], i) => {
@@ -2032,7 +2062,7 @@ export class LobbyScene3D {
       dummy.updateMatrix()
       trees.setMatrixAt(i, dummy.matrix)
     })
-    this.scene.add(trees)
+    this.scenery.add(trees)
     const grove = new THREE.InstancedMesh(coniferGeometry(), std('#fff', { vertexColors: true }), 32)
     const rand = mulberry32(77)
     for (let i = 0; i < grove.count; i++) {
@@ -2042,9 +2072,9 @@ export class LobbyScene3D {
       dummy.updateMatrix()
       grove.setMatrixAt(i, dummy.matrix)
     }
-    this.scene.add(grove)
+    this.scenery.add(grove)
     this.actors = ['triceratops', 'raptor', 'pteranodon'].map((type, i) => {
-      const { rig, parts } = createStylizedDinoMesh(type, NEON_COLORS[i].hex)
+      const { rig, parts } = createStylizedDinoMesh(type, NEON_COLORS[i].hex, false, this.raptors)
       const root = new THREE.Group()
       root.add(rig)
       attachUnitDecor(root, UNIT_TYPES[type], type)
@@ -2052,17 +2082,29 @@ export class LobbyScene3D {
       return { root, rig, parts, type, animPhase: i * 2, vx: 10, vy: 0 }
     })
     this.elapsed = 0
+    this.studyTime = 0
     this.rafId = 0
     this.frame = this.frame.bind(this)
   }
 
   setRunning(active) {
     cancelAnimationFrame(this.rafId)
+    this.running = active
     if (active) {
       this.lastTs = performance.now()
       this.nextDraw = this.lastTs
       this.rafId = requestAnimationFrame(this.frame)
     }
+  }
+
+  setPresentation(look, study, pose) {
+    if (this.study !== study) this.lastW = 0
+    if (this.study !== study || this.pose !== pose) this.studyTime = 0
+    this.study = study
+    this.scenery.visible = !study
+    this.pose = pose
+    this.raptors.setLook(look)
+    if (!this.running && !document.hidden) this.draw(0)
   }
 
   frame(ts) {
@@ -2072,6 +2114,10 @@ export class LobbyScene3D {
     this.nextDraw = ts + interval - ((ts - this.nextDraw) % interval)
     const dt = Math.min(.1, (ts - this.lastTs) / 1000)
     this.lastTs = ts
+    this.draw(dt)
+  }
+
+  draw(dt) {
     this.elapsed += dt
     const w = this.canvas.clientWidth
     const h = this.canvas.clientHeight
@@ -2081,7 +2127,12 @@ export class LobbyScene3D {
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(1000000 / (w * h))))
       this.renderer.setSize(w, h, false)
       // Compose the herd in the clear space to the right of the play buttons.
-      this.camera.setViewOffset(w, h, -w * (w > 720 ? .24 : .22), h * (w > 720 ? -.035 : -.15), w, h)
+      if (this.study) {
+        this.camera.clearViewOffset()
+        this.camera.aspect = w / h
+      } else {
+        this.camera.setViewOffset(w, h, -w * (w > 720 ? .24 : .22), h * (w > 720 ? -.035 : -.15), w, h)
+      }
       this.camera.updateProjectionMatrix()
     }
 
@@ -2089,22 +2140,48 @@ export class LobbyScene3D {
     const distance = Math.max(220, 320 / this.camera.aspect)
     this.camera.position.set(Math.sin(a) * distance, distance * .48, Math.cos(a) * distance)
     this.camera.lookAt(0, 17, 0)
+    if (this.study) {
+      this.studyTime += dt
+      const distance = Math.max(93, 177 / this.camera.aspect)
+      this.camera.position.set(-5 + distance * .22, 16 + distance * .20, distance * .96)
+      this.camera.lookAt(-5, 16, 0)
+    }
     const wave = (this.elapsed * .38) % 1
     this.ripple.scale.set(4 + 16 * wave, 2 + 8 * wave, 1)
     this.ripple.material.opacity = .42 * Math.sin(wave * Math.PI)
     this.actors.forEach((act, i) => {
+      act.root.visible = !this.study || act.type === 'raptor'
+      if (!act.root.visible) return
+      if (this.study) {
+        act.root.position.set(0, 0, 0)
+        act.angle = 0
+        act.rig.rotation.y = 0
+        act.vx = this.pose === 'Run' ? 85 : 0
+        act.vy = 0
+        act.attackAnim = this.pose === 'Bite' ? Math.max(0, 1 - (this.studyTime % 1.35) * 3.6) : 0
+        act.animPhase += dt * (act.vx ? 10 : 1.3)
+        animateRig(act, act, dt)
+        return
+      }
       const phase = this.elapsed * (.19 + .08 * i) + i * 1.7
       const stride = i === 2 ? 72 : 26
       act.root.position.set((i - 1) * 16 + Math.sin(phase) * stride, 0, Math.cos(phase) * 14 + (1 - i) * 13)
       act.rig.rotation.y = Math.atan2(Math.sin(phase) * 14, Math.cos(phase) * stride)
+      act.angle = -act.rig.rotation.y
+      if (act.type === 'raptor') {
+        act.vx = Math.cos(phase) * stride * (.19 + .08 * i)
+        act.vy = -Math.sin(phase) * 14 * (.19 + .08 * i)
+      }
+      act.attackAnim = 0
       act.animPhase += dt * (i === 0 ? 2 : 5)
-      animateRig(act, act)
+      animateRig(act, act, dt)
     })
     this.renderer.render(this.scene, this.camera)
   }
 
   dispose() {
     cancelAnimationFrame(this.rafId)
+    this.raptors.dispose()
     disposeScene(this.scene, this.renderer)
   }
 }

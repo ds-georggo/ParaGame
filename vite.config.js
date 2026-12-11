@@ -13,6 +13,8 @@ export default defineConfig({
       'three',
       'three/addons/environments/RoomEnvironment.js',
       'three/addons/utils/BufferGeometryUtils.js',
+      'three/addons/utils/SkeletonUtils.js',
+      'three/addons/loaders/GLTFLoader.js',
     ],
   },
 })

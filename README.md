@@ -18,6 +18,14 @@ Choose **Play solo** for a skirmish, **Multiplayer** to join friends, or **Learn
 
 The menu paints over an illustrated valley immediately. A small animated 3D herd loads behind it after the browser is idle, not as a prerequisite for playing. Scenery is capped at 24 FPS, pauses in hidden tabs and starts still for reduced-motion or data-saving preferences. **Pause scenery** keeps the current view. Commander settings and the field guide open on demand; invite links open straight into the room.
 
+### Velociraptor field study
+
+Select **Raptor study** in the lobby to compare **Classic** and **Feathered** at the same camera angle. Choose **Idle**, **Run**, or **Bite** to inspect the motion. During play, select a Raptor (or press **Space** with your starter army) and use the same switch in **Field notes** at normal game zoom. This choice is local: orders, hit radius, stats, and multiplayer snapshots do not change.
+
+The feathered model, *Ochreplume*, is original ParaGame artwork. Its [game asset](./src/assets/models/ochre-raptor.glb) contains the weighted skeleton, painted flank atlas and three animation clips. Only the feather crest takes the clan colour. Other species still use their existing models. The asset loads on demand; the classic rig remains playable while loading or on a load error.
+
+To edit or regenerate the asset, run `npm run art:raptor` with Node 20.17+ after modifying the [offline sculpt and animation source](./tools/sculpt-raptor.mjs). No external models or texture services are required.
+
 ### Visual design references
 
 The fixed command grid and contextual details draw on [Kevin Hustler's Age of Empires IV UX retrospective](https://kevinhustler.me/aoe4). The charcoal, bone and ochre palette is inspired by the [pigments of Lascaux](https://archeologie.culture.gouv.fr/lascaux/fr/la-matiere-premiere). Opaque text panels, distinct silhouettes and lock symbols follow the legibility principles in [Xbox Accessibility Guideline 102](https://docs.xbox.com/build/game-principles/accessibility/xag-deep-dives/xag-102-contrast). The artwork is original; no reference-game assets are used.

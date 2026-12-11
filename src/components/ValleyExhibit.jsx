@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { RaptorSwitch } from './RaptorSwitch'
 
-export function ValleyExhibit() {
+export function ValleyExhibit({ raptorLook, onRaptorLook }) {
   const canvas = useRef(null)
   const scene = useRef(null)
   const [live, setLive] = useState(() => sessionStorage.getItem('paragame_scenery') !== 'paused' &&
@@ -8,6 +9,15 @@ export function ValleyExhibit() {
   const [visible, setVisible] = useState(() => !document.hidden)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
+  const [study, setStudy] = useState(false)
+  const [pose, setPose] = useState('Idle')
+  const [modelStatus, setModelStatus] = useState('idle')
+  const presentation = useRef(null)
+
+  useEffect(() => {
+    presentation.current = [raptorLook, study, pose]
+    scene.current?.setPresentation(...presentation.current)
+  }, [raptorLook, study, pose])
 
   useEffect(() => {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -24,27 +34,30 @@ export function ValleyExhibit() {
   }, [])
 
   useEffect(() => {
-    if (!live || !visible) return
+    if ((!live && !study) || !visible) return
     let active = true
     let idle
     async function openExhibit() {
       try {
         const { LobbyScene3D } = await import('../game/renderer3d')
         if (!active) return
-        scene.current = new LobbyScene3D(canvas.current)
-        scene.current.setRunning(true)
+        scene.current = new LobbyScene3D(canvas.current, setModelStatus)
+        scene.current.setPresentation(...presentation.current)
+        scene.current.setRunning(live)
         setReady(true)
       } catch (reason) {
         if (!active) return
         console.error('Cannot open the valley preview:', reason)
         setError('3D unavailable · illustrated view')
         setReady(false)
+        setStudy(false)
         setLive(false)
       }
     }
     // Let the menu paint and give a quick Play click priority over the optional scenery.
     let timer
-    if (scene.current) scene.current.setRunning(true)
+    if (scene.current) scene.current.setRunning(live)
+    else if (study) openExhibit()
     else timer = window.setTimeout(() => {
       if (window.requestIdleCallback) idle = window.requestIdleCallback(openExhibit, { timeout: 1500 })
       else openExhibit()
@@ -55,10 +68,10 @@ export function ValleyExhibit() {
       if (idle !== undefined) window.cancelIdleCallback(idle)
       scene.current?.setRunning(false)
     }
-  }, [live, visible])
+  }, [live, visible, study])
 
   return (
-    <figure className="valley-exhibit">
+    <figure className={`valley-exhibit${study ? ' raptor-study' : ''}`}>
       <div className={`valley-backdrop ${live && visible ? 'moving' : ''}`} aria-hidden="true">
       <svg className="valley-cover" viewBox="0 0 480 320" preserveAspectRatio="xMidYMid slice" role="img" aria-label="An ochre sun rising over the nesting valley">
         <defs>
@@ -83,7 +96,10 @@ export function ValleyExhibit() {
       <canvas ref={canvas} className={`valley-live ${ready ? 'ready' : ''}`} aria-hidden="true" />
       </div>
       <figcaption>
-        <span>{error || 'Plate I · Nesting grounds'}</span>
+        <span>{error || (study ? 'Plate II · Velociraptor' : 'Plate I · Nesting grounds')}</span>
+        <button type="button" aria-pressed={study} onClick={() => { setError(''); setStudy(!study) }}>
+          {study ? 'Back to valley' : 'Raptor study'}
+        </button>
         <button type="button" aria-pressed={live} onClick={() => {
           setError('')
           sessionStorage.setItem('paragame_scenery', live ? 'paused' : 'live')
@@ -91,6 +107,14 @@ export function ValleyExhibit() {
         }}>
           {live ? 'Pause scenery' : 'Animate scenery'}
         </button>
+        {study && (
+          <div className="specimen-options">
+            <RaptorSwitch look={raptorLook} onChange={onRaptorLook} status={modelStatus} />
+            <label>Motion <select value={pose} onChange={(e) => setPose(e.target.value)}>
+              <option>Idle</option><option>Run</option><option>Bite</option>
+            </select></label>
+          </div>
+        )}
       </figcaption>
     </figure>
   )
