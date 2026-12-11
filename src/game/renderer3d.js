@@ -132,16 +132,17 @@ function makeHpBarTexture(ratio) {
 
 function makeLabelSprite(text, borderColor = '#8a6a3a', worldWidth = 110) {
   const c = document.createElement('canvas')
-  c.width = 512
-  c.height = 96
+  c.width = 768
+  c.height = 144
   const ctx = c.getContext('2d')
+  ctx.scale(1.5, 1.5)
   ctx.font = '600 40px "Segoe UI", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   const w = Math.min(500, ctx.measureText(text).width + 52)
   const x = (512 - w) / 2
-  ctx.fillStyle = 'rgba(244, 232, 200, 0.95)'
-  ctx.strokeStyle = '#534738'
+  ctx.fillStyle = 'rgba(244, 232, 200, 0.96)'
+  ctx.strokeStyle = '#4a3e30'
   ctx.lineWidth = 4
   ctx.beginPath()
   ctx.roundRect(x, 13, w, 70, 7)
@@ -153,6 +154,10 @@ function makeLabelSprite(text, borderColor = '#8a6a3a', worldWidth = 110) {
   ctx.fillText(text, 259, 50)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.generateMipmaps = true
+  tex.anisotropy = 8
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, toneMapped: false }))
   sprite.scale.set(worldWidth, worldWidth * (96 / 512), 1)
   sprite.renderOrder = 30
@@ -210,8 +215,11 @@ function drawResIcon(ctx, type, cx, cy, r) {
 function drawResourceBadge(canvas, type, amount) {
   const ctx = canvas.getContext('2d')
   const style = RES_STYLE[type]
+  const s = canvas.width / 360
+  ctx.save()
   ctx.clearRect(0, 0, canvas.width, canvas.height)
-  ctx.fillStyle = 'rgba(34, 39, 32, 0.94)'
+  ctx.scale(s, s)
+  ctx.fillStyle = 'rgba(34, 39, 32, 0.95)'
   ctx.strokeStyle = '#dacaa8'
   ctx.lineWidth = 4
   ctx.beginPath()
@@ -228,6 +236,7 @@ function drawResourceBadge(canvas, type, amount) {
   ctx.textAlign = 'left'
   ctx.fillStyle = '#fff3d9'
   ctx.fillText(`${style.label} ${Math.ceil(amount)}`, 92, 50)
+  ctx.restore()
 }
 
 function makeBlobShadowTexture() {
@@ -1319,11 +1328,15 @@ function createResourceNode3D(res, coniferGeo) {
   group.add(harvestRing)
 
   const badgeCanvas = document.createElement('canvas')
-  badgeCanvas.width = 360
-  badgeCanvas.height = 96
+  badgeCanvas.width = 540
+  badgeCanvas.height = 144
   drawResourceBadge(badgeCanvas, res.type, res.amount)
   const badgeTex = new THREE.CanvasTexture(badgeCanvas)
   badgeTex.colorSpace = THREE.SRGBColorSpace
+  badgeTex.minFilter = THREE.LinearMipmapLinearFilter
+  badgeTex.magFilter = THREE.LinearFilter
+  badgeTex.generateMipmaps = true
+  badgeTex.anisotropy = 8
   const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, transparent: true, depthTest: false, toneMapped: false }))
   badge.scale.set(72, 19.2, 1)
   badge.position.set(0, res.type === 'wood' ? 70 : 40, 0)
@@ -1340,14 +1353,14 @@ function createBaseRenderer(canvas) {
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.toneMapping = THREE.NeutralToneMapping
-  renderer.toneMappingExposure = 1.08
+  renderer.toneMappingExposure = 1.12
   renderer.outputColorSpace = THREE.SRGBColorSpace
   return renderer
 }
 
 function buildWorld(renderer, { camps, resources, seed }) {
   const scene = new THREE.Scene()
-  scene.fog = new THREE.Fog('#c6d8c2', 1600, 5200)
+  scene.fog = new THREE.Fog('#c6d8c2', 2200, 5800)
   const disposables = []
 
   // Sky dome gradient
@@ -1372,8 +1385,8 @@ function buildWorld(renderer, { camps, resources, seed }) {
   pmrem.dispose()
   disposables.push(envTex)
 
-  scene.add(new THREE.HemisphereLight('#e4f2ff', '#5b6f38', 0.95))
-  const sun = new THREE.DirectionalLight('#fff0d2', 2.3)
+  scene.add(new THREE.HemisphereLight('#e4f2ff', '#546832', 0.86))
+  const sun = new THREE.DirectionalLight('#fff2d6', 2.55)
   sun.castShadow = true
   const maxTex = renderer.capabilities.maxTextureSize
   const shadowSize = maxTex >= 4096 ? 4096 : 2048
@@ -1385,25 +1398,35 @@ function buildWorld(renderer, { camps, resources, seed }) {
   scene.add(sun)
   scene.add(sun.target)
 
-  // Ground with detail shader
+  // Ground with high-frequency detail + procedural micro-normal relief in fragment shader
   const { tex: groundTex, trailPoints } = createGroundTexture(seed)
   groundTex.anisotropy = renderer.capabilities.getMaxAnisotropy()
   const detailTex = createDetailTexture()
   detailTex.anisotropy = renderer.capabilities.getMaxAnisotropy()
   disposables.push(groundTex, detailTex)
-  const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.95, metalness: 0 })
+  const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.9, metalness: 0 })
   groundMat.onBeforeCompile = (shader) => {
     injectFow(shader)
     shader.uniforms.detailMap = { value: detailTex }
-    shader.uniforms.detailRepeat = { value: new THREE.Vector2(W / 95, H / 95) }
+    shader.uniforms.detailRepeat = { value: new THREE.Vector2(W / 85, H / 85) }
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nuniform sampler2D detailMap;\nuniform vec2 detailRepeat;')
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        float d1 = texture2D(detailMap, vMapUv * detailRepeat).r;
-        float d2 = texture2D(detailMap, vMapUv * detailRepeat * 0.21 + vec2(0.37, 0.71)).r;
-        diffuseColor.rgb *= (0.5 + d1) * (0.82 + 0.36 * d2);`,
+        vec2 duv = vMapUv * detailRepeat;
+        float d1 = texture2D(detailMap, duv).r;
+        float d2 = texture2D(detailMap, duv * 0.21 + vec2(0.37, 0.71)).r;
+        diffuseColor.rgb *= (0.56 + 0.88 * d1) * (0.84 + 0.32 * d2);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        vec2 nuv = vMapUv * detailRepeat;
+        float hC = texture2D(detailMap, nuv).r;
+        float hX = texture2D(detailMap, nuv + vec2(0.003, 0.0)).r;
+        float hY = texture2D(detailMap, nuv + vec2(0.0, 0.003)).r;
+        normal = normalize(normal + vec3((hC - hX) * 0.75, (hC - hY) * 0.75, 0.0));`,
       )
   }
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(W, H), groundMat)
@@ -1500,7 +1523,7 @@ function buildWorld(renderer, { camps, resources, seed }) {
     const y = hillHeight(x, z)
     treeDefs[rand() < 0.65 ? 0 : 1].list.push([x, y, z, 0.9 + rand() * 0.9])
   }
-  const treeMat = fowify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 }))
+  const treeMat = fowify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.74, flatShading: true }))
   const dummy = new THREE.Object3D()
   const col = new THREE.Color()
   for (const def of treeDefs) {
@@ -2127,7 +2150,7 @@ export class LobbyScene3D {
     if (w > 0 && h > 0 && (w !== this.lastW || h !== this.lastH)) {
       this.lastW = w
       this.lastH = h
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(1000000 / (w * h))))
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2200000 / (w * h))))
       this.renderer.setSize(w, h, false)
       // Compose the herd in the clear space to the right of the play buttons.
       if (this.study) {

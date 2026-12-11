@@ -18,9 +18,9 @@ export class FogOfWar {
     this.cellH = WORLD_HEIGHT / rows
     this.grid = new Uint8Array(cols * rows)
 
-    // Higher-resolution smooth radial-gradient fog canvases (560x400) for atmospheric edges
-    this.mapW = 560
-    this.mapH = 400
+    // High-resolution smooth radial-gradient fog canvases (1120x800) for crisp shroud edges
+    this.mapW = 1120
+    this.mapH = 800
     this.scaleX = this.mapW / WORLD_WIDTH
     this.scaleY = this.mapH / WORLD_HEIGHT
 

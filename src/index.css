@@ -38,6 +38,7 @@ input {
 
 /* ==================== STARTSCREEN / LOBBY ==================== */
 .lobby-shell {
+  --lu: clamp(0.84px, min(0.072vw, 0.125dvh), 1.48px);
   position: relative;
   isolation: isolate;
   width: 100%;
@@ -47,9 +48,9 @@ input {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: clamp(12px, 3vw, 40px);
+  padding: clamp(12px, 2.4vw, 44px);
   color: #f5e9cf;
-  font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+  font: clamp(13px, calc(15 * var(--lu)), 20px)/1.45 "Segoe UI", system-ui, sans-serif;
   background:
     radial-gradient(ellipse at 87% 14%, #91704c46, transparent 53%),
     repeating-linear-gradient(123deg, transparent 0 38px, #ffffff04 39px, transparent 40px 72px), #202820;
@@ -58,7 +59,7 @@ input {
 .lobby-card {
   flex: none;
   width: 100%;
-  max-width: min(1240px, 94vw);
+  max-width: min(calc(1320 * var(--lu)), 92vw);
   margin-block: auto;
   border-block: 1px solid #a68b63;
 }
@@ -69,19 +70,19 @@ input {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding-block: clamp(8px, 1.4dvh, 14px);
+  padding-block: clamp(8px, calc(12 * var(--lu)), 18px);
   border-bottom: 1px solid #615f4c;
 }
 
 .lobby-brand {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: clamp(10px, calc(14 * var(--lu)), 20px);
 }
 
 .brand-crest {
-  width: 45px;
-  height: 48px;
+  width: clamp(38px, calc(45 * var(--lu)), 62px);
+  height: clamp(41px, calc(48 * var(--lu)), 66px);
   padding: 4px;
   background: linear-gradient(160deg, #e5ba56, #8f6222 55%, #5b3b14);
   clip-path: polygon(50% 0%, 96% 18%, 88% 76%, 50% 100%, 12% 76%, 4% 18%);
@@ -100,79 +101,79 @@ input {
 }
 
 .lobby-brand strong {
-  font: bold 26px/1 Georgia, serif;
+  font: bold clamp(22px, calc(28 * var(--lu)), 38px)/1 Georgia, serif;
   letter-spacing: .05em;
 }
 .landing-edition, .landing-kicker, .practice-progress {
   color: #eabe85;
-  font: 700 11px/1.4 "Segoe UI", system-ui, sans-serif;
+  font: 700 clamp(10px, calc(11.5 * var(--lu)), 15px)/1.4 "Segoe UI", system-ui, sans-serif;
   letter-spacing: .16em;
   text-transform: uppercase;
 }
-.landing-edition { background: #202a23eb; padding: 4px 9px; border-radius: 2px; }
+.landing-edition { background: #202a23eb; padding: clamp(3px, calc(4 * var(--lu)), 6px) clamp(8px, calc(10 * var(--lu)), 14px); border-radius: 2px; }
 .landing-hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
   grid-template-areas: "menu exhibit" "tools exhibit";
-  gap: 8px clamp(20px, 4vw, 65px);
+  gap: clamp(8px, calc(12 * var(--lu)), 18px) clamp(20px, 4vw, 72px);
   align-items: center;
-  padding-block: clamp(12px, 3.2dvh, 52px);
+  padding-block: clamp(14px, 4.2dvh, 64px);
 }
-.landing-copy { grid-area: menu; max-width: 36em; align-self: end; }
-.landing-kicker { margin: 0 0 clamp(6px, 1.2dvh, 12px); }
+.landing-copy { grid-area: menu; max-width: calc(540 * var(--lu)); align-self: end; }
+.landing-kicker { margin: 0 0 clamp(6px, 1.2dvh, 14px); }
 .landing-copy h1 {
   margin: 0;
   color: #fff3d9;
-  font: 700 clamp(32px, min(4.8vw, 6.8dvh), 68px)/1 Georgia, serif;
+  font: 700 clamp(34px, calc(58 * var(--lu)), 84px)/1 Georgia, serif;
   letter-spacing: -.045em;
 }
 .landing-copy h1 em { color: #edbd83; }
-.landing-intro { max-width: 36ch; margin: clamp(10px, 1.8dvh, 18px) 0 clamp(14px, 2.4dvh, 22px); color: #dfd6bf; font-size: clamp(13px, 1vw, 16px); }
+.landing-intro { max-width: 38ch; margin: clamp(10px, calc(14 * var(--lu)), 22px) 0 clamp(14px, calc(20 * var(--lu)), 28px); color: #dfd6bf; font-size: clamp(13.5px, calc(15.5 * var(--lu)), 21px); }
 .landing-play, .landing-actions button, .valley-exhibit button, .landing-back {
   cursor: pointer;
-  font: 650 14px/1.3 "Segoe UI", system-ui, sans-serif;
+  font: 650 clamp(13px, calc(14.5 * var(--lu)), 19px)/1.3 "Segoe UI", system-ui, sans-serif;
 }
 .landing-play {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: clamp(10px, calc(12 * var(--lu)), 16px);
   width: 100%;
-  padding: 13px 17px;
+  padding: clamp(11px, calc(14 * var(--lu)), 20px) clamp(14px, calc(18 * var(--lu)), 24px);
   color: #302719;
   background: #edb677;
   border: 2px solid #ffdca7;
   border-radius: 5px 1px;
   text-align: left;
-  font-size: 18px;
+  font-size: clamp(16px, calc(19 * var(--lu)), 26px);
 }
-.landing-play span { font-size: 12px; font-weight: 500; }
+.landing-play span { font-size: clamp(11px, calc(13 * var(--lu)), 16px); font-weight: 500; }
 .landing-play b { margin-left: auto; }
 .landing-play:hover { background-color: #ffce8f; }
-.landing-actions, .landing-details { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.landing-actions { margin-top: 8px; }
+.landing-actions, .landing-details { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(7px, calc(9 * var(--lu)), 14px); }
+.landing-actions { margin-top: clamp(7px, calc(9 * var(--lu)), 14px); }
 .landing-actions button {
-  padding: 9px 12px; text-align: left;
+  padding: clamp(8px, calc(11 * var(--lu)), 16px) clamp(11px, calc(14 * var(--lu)), 20px); text-align: left;
   border: 1px solid #8e896f; border-radius: 4px 1px;
   background: #353b32; color: #f6ecd7;
 }
 .landing-actions button:hover, .valley-exhibit button:hover { border-color: #ffda98; }
-.landing-actions small { display: block; margin-top: 1px; color: #dbcfb6; font-size: 12px; font-weight: 400; }
+.landing-actions small { display: block; margin-top: 2px; color: #dbcfb6; font-size: clamp(11px, calc(12.5 * var(--lu)), 15.5px); font-weight: 400; }
 .lobby-scene-tools {
   grid-area: tools;
   align-self: start;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px 12px;
+  gap: 2px clamp(10px, calc(14 * var(--lu)), 20px);
 }
 .lobby-scene-tools button {
   display: inline-flex; align-items: center; gap: 6px;
-  min-height: 34px; padding: 4px 5px;
+  min-height: clamp(32px, calc(36 * var(--lu)), 44px); padding: 4px 6px;
   border: 0; border-radius: 3px; background: transparent;
-  color: #eddfc7; cursor: pointer; font: 600 13px/1.3 "Segoe UI", system-ui, sans-serif;
+  color: #eddfc7; cursor: pointer; font: 600 clamp(12px, calc(13.5 * var(--lu)), 17px)/1.3 "Segoe UI", system-ui, sans-serif;
 }
 .lobby-scene-tools svg {
-  width: 16px; height: 16px; flex: none; fill: none; stroke: #eabe85;
+  width: clamp(15px, calc(17 * var(--lu)), 22px); height: clamp(15px, calc(17 * var(--lu)), 22px); flex: none; fill: none; stroke: #eabe85;
   stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
 }
 .lobby-scene-tools button:hover, .lobby-scene-tools button[aria-expanded="true"] {
@@ -244,9 +245,9 @@ input {
 }
 .model-switch button[aria-pressed="true"] { color: #342619; background: #e8ba81; border-color: #89633b; }
 .model-switch small { font-size: 10px; }
-.landing-details { padding: 14px 0; align-items: start; border-top: 1px solid #615f4c; }
+.landing-details { padding: clamp(10px, calc(14 * var(--lu)), 20px) 0; align-items: start; border-top: 1px solid #615f4c; }
 .landing-details details { border: 1px solid #676957; border-radius: 4px; background: #31372f; }
-.landing-details summary { padding: 10px; cursor: pointer; font-size: 13px; font-weight: 600; }
+.landing-details summary { padding: clamp(8px, calc(11 * var(--lu)), 16px); cursor: pointer; font-size: clamp(12.5px, calc(14 * var(--lu)), 18px); font-weight: 600; }
 .landing-details summary strong { color: #d7c8ad; font-weight: 400; margin-left: 5px; }
 .landing-details summary .roster-dot { display: inline-block; vertical-align: middle; margin-right: 4px; }
 .details-body, .landing-room {
