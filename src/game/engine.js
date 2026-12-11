@@ -578,7 +578,7 @@ export class GameEngine {
     return best
   }
 
-  step(rawDt) {
+  step(rawDt, runBots = true) {
     const dt = Math.min(rawDt, 0.05)
     this.time += dt
 
@@ -611,7 +611,7 @@ export class GameEngine {
     }
 
     // 3. Smart AI Bots (authoritative host only)
-    if (this.isAuthority) {
+    if (this.isAuthority && runBots) {
       this.botController.update(this, dt)
     }
 
@@ -741,6 +741,7 @@ export class GameEngine {
               if (faction && unit.carryType && unit.carryAmount > 0) {
                 const deposited = Math.round(unit.carryAmount)
                 faction[unit.carryType] += unit.carryAmount
+                this.callbacks.onDelivery?.(unit.factionId, unit.carryType)
                 if (unit.factionId === this.localFactionId && deposited > 0) {
                   const resColors = { food: '#ff6b6b', wood: '#d9a05b', stone: '#e2e8f0' }
                   const resLabels = { food: 'Food', wood: 'Wood', stone: 'Stone' }

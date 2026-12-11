@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react'
-import { GameView } from './components/GameView'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { Lobby } from './components/Lobby'
+
+const GameView = lazy(() => import('./components/GameView').then((module) => ({ default: module.GameView })))
 
 function getOrCreateClientId() {
   const key = 'paragame_client_id'
@@ -26,6 +27,7 @@ function App() {
     if (!matchConfig) return
     setMatchConfig({
       ...matchConfig,
+      tutorial: false,
       seed: Math.floor(Math.random() * 100000),
     })
     setMatchNonce((n) => n + 1)
@@ -33,13 +35,15 @@ function App() {
 
   if (matchConfig) {
     return (
-      <GameView
-        key={matchNonce}
-        matchConfig={matchConfig}
-        clientId={clientId}
-        onExitToLobby={() => setMatchConfig(null)}
-        onPlayAgain={handlePlayAgain}
-      />
+      <Suspense fallback={<div className="valley-loading" role="status">Opening the valley…</div>}>
+        <GameView
+          key={matchNonce}
+          matchConfig={matchConfig}
+          clientId={clientId}
+          onExitToLobby={() => setMatchConfig(null)}
+          onPlayAgain={handlePlayAgain}
+        />
+      </Suspense>
     )
   }
 

@@ -12,7 +12,6 @@ import {
   WILD_FACTION_ID,
   WORLD_HEIGHT,
   WORLD_WIDTH,
-  generateResourceNodes,
 } from './constants.js'
 
 const W = WORLD_WIDTH
@@ -136,23 +135,25 @@ function makeLabelSprite(text, borderColor = '#8a6a3a', worldWidth = 110) {
   c.width = 512
   c.height = 96
   const ctx = c.getContext('2d')
-  ctx.font = 'bold 40px Georgia, serif'
+  ctx.font = '600 40px "Segoe UI", sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   const w = Math.min(500, ctx.measureText(text).width + 52)
   const x = (512 - w) / 2
   ctx.fillStyle = 'rgba(244, 232, 200, 0.95)'
-  ctx.strokeStyle = borderColor
-  ctx.lineWidth = 7
+  ctx.strokeStyle = '#534738'
+  ctx.lineWidth = 4
   ctx.beginPath()
-  ctx.roundRect(x, 10, w, 76, 16)
+  ctx.roundRect(x, 13, w, 70, 7)
   ctx.fill()
   ctx.stroke()
+  ctx.fillStyle = borderColor
+  ctx.fillRect(x + 5, 23, 5, 50)
   ctx.fillStyle = '#2b1f12'
-  ctx.fillText(text, 256, 50)
+  ctx.fillText(text, 259, 50)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }))
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, toneMapped: false }))
   sprite.scale.set(worldWidth, worldWidth * (96 / 512), 1)
   sprite.renderOrder = 30
   return sprite
@@ -210,18 +211,22 @@ function drawResourceBadge(canvas, type, amount) {
   const ctx = canvas.getContext('2d')
   const style = RES_STYLE[type]
   ctx.clearRect(0, 0, canvas.width, canvas.height)
-  ctx.fillStyle = 'rgba(244, 232, 200, 0.96)'
-  ctx.strokeStyle = style.color
-  ctx.lineWidth = 7
+  ctx.fillStyle = 'rgba(34, 39, 32, 0.94)'
+  ctx.strokeStyle = '#dacaa8'
+  ctx.lineWidth = 4
   ctx.beginPath()
-  ctx.roundRect(8, 8, 344, 80, 18)
+  ctx.roundRect(8, 8, 344, 80, 9)
   ctx.fill()
   ctx.stroke()
+  ctx.fillStyle = '#e9dcbe'
+  ctx.beginPath()
+  ctx.arc(52, 48, 28, 0, Math.PI * 2)
+  ctx.fill()
   drawResIcon(ctx, type, 52, 48, 22)
-  ctx.font = 'bold 38px Georgia, serif'
+  ctx.font = '600 38px "Segoe UI", sans-serif'
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
-  ctx.fillStyle = '#2b1f12'
+  ctx.fillStyle = '#fff3d9'
   ctx.fillText(`${style.label} ${Math.ceil(amount)}`, 92, 50)
 }
 
@@ -249,14 +254,14 @@ function createGroundTexture(seed) {
   ctx.scale(S, S)
   const rand = mulberry32(seed)
 
-  ctx.fillStyle = '#6b8c3b'
+  ctx.fillStyle = '#69804b'
   ctx.fillRect(0, 0, W, H)
 
   const patches = [
-    ['rgba(132, 166, 72, ', 0.42],
-    ['rgba(84, 120, 48, ', 0.4],
-    ['rgba(166, 160, 88, ', 0.3],
-    ['rgba(110, 140, 60, ', 0.38],
+    ['rgba(149, 163, 91, ', 0.42],
+    ['rgba(56, 98, 68, ', 0.46],
+    ['rgba(175, 139, 85, ', 0.38],
+    ['rgba(104, 132, 78, ', 0.38],
   ]
   for (let i = 0; i < 260; i++) {
     const x = rand() * W
@@ -288,6 +293,7 @@ function createGroundTexture(seed) {
 
   // Organic dirt trails (jittered polyline curves with feathered edges)
   const trailPoints = []
+  const wear = mulberry32(seed ^ 0x751a)
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   for (const [ai, bi] of TRAIL_PAIRS) {
@@ -311,18 +317,28 @@ function createGroundTexture(seed) {
       })
     }
     trailPoints.push(...pts)
-    const passes = [
-      [58, 'rgba(98, 88, 52, 0.16)'],
-      [40, 'rgba(128, 106, 66, 0.32)'],
-      [26, 'rgba(158, 132, 88, 0.45)'],
-      [12, 'rgba(184, 160, 114, 0.35)'],
-    ]
-    for (const [width, color] of passes) {
-      ctx.strokeStyle = color
+    const path = new Path2D()
+    pts.forEach((p, i) => i ? path.lineTo(p.x, p.y) : path.moveTo(p.x, p.y))
+    for (let width = 54; width >= 10; width -= 4) {
+      ctx.strokeStyle = width > 34 ? 'rgba(111, 87, 57, .09)' : 'rgba(183, 142, 93, .13)'
       ctx.lineWidth = width
-      ctx.beginPath()
-      pts.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)))
-      ctx.stroke()
+      ctx.stroke(path)
+    }
+    // Short, alternating trackways rather than a repeating stripe down every path.
+    for (let i = 5; i < pts.length - 1; i++) {
+      if (i % 23 > 3) continue
+      const p = pts[i]
+      const stride = i % 2 ? 3 : -3
+      ctx.save()
+      ctx.translate(p.x + nx * stride, p.y + ny * stride)
+      ctx.rotate(Math.atan2(pts[i + 1].y - p.y, pts[i + 1].x - p.x))
+      ctx.fillStyle = 'rgba(76, 57, 37, .34)'
+      for (let toe = -1; toe <= 1; toe++) {
+        ctx.beginPath()
+        ctx.ellipse(1.7, toe * 1.5, 2.8 + wear(), .85, toe * .55, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      ctx.restore()
     }
     for (const p of pts) {
       if (rand() < 0.6) {
@@ -416,12 +432,25 @@ function colored(geo, hex) {
 }
 
 function coniferGeometry() {
-  return mergeGeometries([
-    colored(new THREE.CylinderGeometry(2.2, 3.4, 16, 7).translate(0, 8, 0), '#6b4a2b'),
-    colored(new THREE.ConeGeometry(16, 26, 9).translate(0, 25, 0), '#2d5a28'),
-    colored(new THREE.ConeGeometry(12, 22, 9).translate(0, 37, 0), '#3a6c30'),
-    colored(new THREE.ConeGeometry(7.5, 17, 9).translate(0, 48, 0), '#4a7f3a'),
-  ])
+  const parts = [colored(new THREE.CylinderGeometry(1.2, 3.1, 43, 7).translate(0, 21.5, 0), '#71513a')]
+  const greens = ['#355d3d', '#476f44', '#59834a']
+  for (let tier = 0; tier < 4; tier++) {
+    const count = 8 - tier
+    for (let i = 0; i < count; i++) {
+      const length = (18 - tier * 3.1) * (1 + .09 * Math.sin(i * 2.4 + tier))
+      const branch = new THREE.OctahedronGeometry(1)
+      const pos = branch.attributes.position
+      for (let v = 0; v < pos.count; v++) {
+        const t = (pos.getX(v) + 1) / 2
+        pos.setXYZ(v, length * t, 23 + tier * 7 - t * 7 + pos.getY(v) * 4, pos.getZ(v) * length * .35)
+      }
+      branch.rotateY(i * Math.PI * 2 / count + tier * 1.7)
+      branch.computeVertexNormals()
+      parts.push(colored(branch, greens[Math.min(tier, 2)]))
+    }
+  }
+  parts.push(colored(new THREE.ConeGeometry(3.8, 11, 7).translate(0, 46, 0), '#779253'))
+  return mergeGeometries(parts)
 }
 
 function broadleafGeometry() {
@@ -435,13 +464,27 @@ function broadleafGeometry() {
 
 function cycadGeometry() {
   const parts = [colored(new THREE.CylinderGeometry(2.6, 3.4, 10, 7).translate(0, 5, 0), '#7a5a32')]
-  for (let i = 0; i < 8; i++) {
-    const leaf = new THREE.ConeGeometry(2.6, 24, 4)
-    leaf.translate(0, 12, 0)
-    leaf.rotateZ(-1.05)
-    leaf.rotateY((i / 8) * Math.PI * 2)
-    leaf.translate(0, 10, 0)
-    parts.push(colored(leaf, i % 2 ? '#5f9038' : '#6fa043'))
+  for (let f = 0; f < 9; f++) {
+    const vertices = []
+    const indices = []
+    const length = f % 2 ? 23 : 18
+    for (let i = 0; i <= 12; i++) {
+      const t = i / 12
+      const arch = Math.sin(Math.PI * t)
+      const x = t * length
+      const y = 11 + arch * (f % 2 ? 7 : 12) - 4 * t
+      const span = .08 + arch * (i % 2 ? 4.5 : 1.7)
+      vertices.push(x + span * .5, y - span * .4, -span, x, y, 0, x + span * .5, y - span * .4, span)
+      if (i === 12) continue
+      const a = i * 3
+      indices.push(a, a + 1, a + 3, a + 1, a + 4, a + 3, a + 1, a + 2, a + 4, a + 2, a + 5, a + 4)
+    }
+    const leaf = new THREE.BufferGeometry()
+    leaf.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3))
+    leaf.setIndex(indices)
+    leaf.computeVertexNormals()
+    leaf.rotateY(f * Math.PI * 2 / 9)
+    parts.push(colored(leaf, f % 2 ? '#528346' : '#7b9b52'))
   }
   return mergeGeometries(parts)
 }
@@ -974,44 +1017,64 @@ function animateRig(entry, u) {
 }
 
 // ==================== CAMPS, BUILDINGS, RESOURCES ====================
-function createCampNest3D(camp) {
+function makeWovenRim() {
+  const twigs = []
+  for (let course = 0; course < 3; course++) {
+    for (let strand = 0; strand < 2; strand++) {
+      const knots = Array.from({ length: 64 }, (_, i) => {
+        const a = i * Math.PI / 32
+        const twist = 8 * a + strand * Math.PI + course * .7
+        const r = CAMP_BASE_RADIUS - 15 + course * 4 + 1.9 * Math.sin(twist) + .9 * Math.cos(3 * a)
+        return new THREE.Vector3(Math.cos(a) * r, 3 + course * 4 + 1.9 * Math.cos(twist), Math.sin(a) * r)
+      })
+      const cane = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(knots, true), 96, 2.3, 5, true)
+      twigs.push(colored(cane, strand ? '#b48754' : '#795233'))
+    }
+  }
+  for (let i = 0; i < 16; i++) {
+    const stake = new THREE.CylinderGeometry(1.3, 2.2, 17, 5)
+      .rotateX(.45).translate(0, 7.5, CAMP_BASE_RADIUS - 10).rotateY(i * Math.PI / 8)
+    twigs.push(colored(stake, '#65452f'))
+  }
+  return shade(new THREE.Mesh(mergeGeometries(twigs), std('#ffffff', { vertexColors: true, roughness: .96 })))
+}
+
+function makeShellMaterial() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#eee1bf'
+  ctx.fillRect(0, 0, 256, 128)
+  const rand = mulberry32(571)
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * 256
+    const y = (rand() * .65 + rand() * .35) * 128
+    ctx.fillStyle = i % 4 ? '#b5a080' : '#806c56'
+    ctx.beginPath()
+    ctx.ellipse(x, y, .6 + rand() * 2.8, .5 + rand() * 1.6, rand() * Math.PI, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  return std('#ffffff', { map: makeCanvasTexture(canvas), roughness: .72 })
+}
+
+function createCampNest3D(camp, wovenRim, shell) {
   const group = new THREE.Group()
   group.position.set(camp.x, 0, camp.y)
 
-  const twig = std('#7a5530', { roughness: 0.9 })
-  const twigDark = std('#5a3c1f', { roughness: 0.9 })
   const moss = std('#5a6433', { roughness: 0.95 })
-  const egg = std('#f1e4c0', { roughness: 0.42 })
-  const speck = std('#8b6d48')
-
-  const rim = shade(new THREE.Mesh(new THREE.TorusGeometry(CAMP_BASE_RADIUS - 8, 11, 12, 32), twig))
-  rim.rotation.x = Math.PI / 2
-  rim.position.y = 7
-  group.add(rim)
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2
-    const stick = shade(new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 26, 5), i % 2 ? twigDark : twig))
-    stick.position.set(Math.cos(a) * (CAMP_BASE_RADIUS - 8), 9, Math.sin(a) * (CAMP_BASE_RADIUS - 8))
-    stick.rotation.set(Math.PI / 2, 0, a + (i % 2 ? 0.5 : -0.5))
-    group.add(stick)
-  }
-  const bowl = shade(new THREE.Mesh(new THREE.CylinderGeometry(CAMP_BASE_RADIUS - 12, CAMP_BASE_RADIUS - 6, 6, 24), moss))
+  group.add(wovenRim.clone())
+  const bowl = shade(new THREE.Mesh(new THREE.CylinderGeometry(CAMP_BASE_RADIUS - 13, CAMP_BASE_RADIUS - 17, 6, 24), moss))
   bowl.position.y = 3
   group.add(bowl)
 
   for (const [ex, ez, rot] of [[-11, -7, -0.25], [11, -5, 0.3], [0, 10, 0.08]]) {
-    const e = shade(new THREE.Mesh(SPHERE, egg))
+    const e = shade(new THREE.Mesh(SPHERE, shell))
     e.scale.set(8, 11.5, 8)
     e.position.set(ex, 13, ez)
     e.rotation.z = rot
+    e.rotation.y = ex
     group.add(e)
-    for (let s = 0; s < 4; s++) {
-      const sp = new THREE.Mesh(SPHERE, speck)
-      sp.scale.setScalar(1.5)
-      const a = s * 1.7
-      sp.position.set(ex + Math.cos(a) * 6.8, 13 + (s - 1.5) * 3, ez + Math.sin(a) * 6.8)
-      group.add(sp)
-    }
   }
 
   const pole = shade(new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.3, 72, 8), std('#4a3118')))
@@ -1046,8 +1109,8 @@ function createCampNest3D(camp) {
   capRing.visible = false
   group.add(capRing)
 
-  const label = makeLabelSprite(camp.name, '#8a6a3a', 120)
-  label.position.set(0, 50, CAMP_BASE_RADIUS + 10)
+  const label = makeLabelSprite(camp.name, '#8a6a3a', 104)
+  label.position.set(0, 14, CAMP_BASE_RADIUS + 18)
   group.add(label)
 
   const hpMat = new THREE.SpriteMaterial({ map: makeHpBarTexture(1), transparent: true, depthTest: false })
@@ -1242,7 +1305,7 @@ function createResourceNode3D(res, coniferGeo) {
   drawResourceBadge(badgeCanvas, res.type, res.amount)
   const badgeTex = new THREE.CanvasTexture(badgeCanvas)
   badgeTex.colorSpace = THREE.SRGBColorSpace
-  const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, transparent: true, depthTest: false }))
+  const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map: badgeTex, transparent: true, depthTest: false, toneMapped: false }))
   badge.scale.set(72, 19.2, 1)
   badge.position.set(0, res.type === 'wood' ? 70 : 40, 0)
   badge.renderOrder = 32
@@ -1490,8 +1553,10 @@ function buildWorld(renderer, { camps, resources, seed }) {
 
   // Camps & resources
   const campEntries = new Map()
+  const wovenRim = makeWovenRim()
+  const shell = makeShellMaterial()
   for (const camp of camps) {
-    const entry = createCampNest3D(camp)
+    const entry = createCampNest3D(camp, wovenRim, shell)
     fowifyObject(entry.group)
     scene.add(entry.group)
     campEntries.set(camp.id, entry)
@@ -1923,60 +1988,89 @@ export class Renderer3D {
 export class LobbyScene3D {
   constructor(canvas) {
     this.canvas = canvas
-    FOW.fowEnabled.value = 0
-    this.renderer = createBaseRenderer(canvas)
-    const camps = CAMP_LAYOUT.map((c) => ({ ...c }))
-    const resources = generateResourceNodes()
-    const world = buildWorld(this.renderer, { camps, resources, seed: 2026 })
-    Object.assign(this, world)
+    // A little specimen diorama, not a second battlefield with a 4K atlas and shadow map.
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' })
+    this.scene = new THREE.Scene()
+    this.scene.fog = new THREE.Fog('#aaa885', 220, 575)
+    this.camera = new THREE.PerspectiveCamera(34, 1, 1, 1500)
+    this.scene.add(new THREE.HemisphereLight('#fff0ce', '#66724a', 1.75))
+    const sun = new THREE.DirectionalLight('#fff0cb', 2)
+    sun.position.set(-80, 120, 45)
+    this.scene.add(sun)
 
-    const colors = NEON_COLORS.map((c) => c.hex)
-    for (const camp of camps) {
-      const entry = this.campEntries.get(camp.id)
-      const owner = camp.cornerSlot !== null ? colors[camp.cornerSlot] : null
-      if (owner) {
-        entry.flagMat.color.set(owner)
-        entry.ringMat.color.set(owner)
-      }
+    const ground = new THREE.PlaneGeometry(900, 520, 48, 28).rotateX(-Math.PI / 2)
+    const pos = ground.attributes.position
+    const colors = []
+    const moss = new THREE.Color('#738652'), clay = new THREE.Color('#a59167'), tint = new THREE.Color()
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i)
+      const ridge = THREE.MathUtils.smoothstep(Math.hypot(x, z), 100, 270)
+      const grain = .5 + .5 * Math.sin(x * .044 + z * .024) * Math.cos(z * .038)
+      pos.setY(i, -.6 + ridge * (4 + 30 * grain))
+      tint.copy(moss).lerp(clay, grain * .65)
+      colors.push(tint.r, tint.g, tint.b)
     }
-
-    this.camera = new THREE.PerspectiveCamera(40, 16 / 9, 10, 12000)
-    this.rand = mulberry32(77)
-    this.actors = []
-    const spawn = [
-      ['raptor', 3], ['raptor', 3], ['raptor', 3],
-      ['triceratops', 2], ['triceratops', 2],
-      ['trex', 1],
-      ['forager', 0], ['forager', 0],
-      ['pteranodon', 0], ['pteranodon', 1], ['pteranodon', 2],
-    ]
-    for (const [type, ci] of spawn) {
-      const { rig, parts } = createStylizedDinoMesh(type, colors[ci])
+    ground.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))
+    ground.computeVertexNormals()
+    this.scene.add(new THREE.Mesh(ground, std('#ffffff', { vertexColors: true, flatShading: true })))
+    const pond = new THREE.Mesh(new THREE.CircleGeometry(1, 18), std('#5f9390', { roughness: .3 }))
+    pond.rotation.x = -Math.PI / 2
+    pond.scale.set(23, 12, 1)
+    pond.position.set(44, 0, 9)
+    this.scene.add(pond)
+    this.ripple = new THREE.Mesh(new THREE.RingGeometry(.961, 1, 32),
+      new THREE.MeshBasicMaterial({ color: '#f1dfae', transparent: true, depthWrite: false }))
+    this.ripple.rotation.x = -Math.PI / 2
+    this.ripple.position.set(43, .2, 9)
+    this.scene.add(this.ripple)
+    const trees = new THREE.InstancedMesh(cycadGeometry(), std('#fff', { vertexColors: true }), 7)
+    const dummy = new THREE.Object3D()
+    ;[[-65,-26],[-47,-37],[-20,-44],[35,-43],[74,-32],[76,-16],[-85,4]].forEach(([x,z], i) => {
+      dummy.position.set(x, 0, z)
+      dummy.rotation.y = i
+      dummy.scale.setScalar(.6 + (i % 3) * .17)
+      dummy.updateMatrix()
+      trees.setMatrixAt(i, dummy.matrix)
+    })
+    this.scene.add(trees)
+    const grove = new THREE.InstancedMesh(coniferGeometry(), std('#fff', { vertexColors: true }), 32)
+    const rand = mulberry32(77)
+    for (let i = 0; i < grove.count; i++) {
+      dummy.position.set((rand() - .5) * 350, 1, -60 - rand() * 48)
+      dummy.rotation.y = rand() * Math.PI
+      dummy.scale.setScalar(.6 + rand() * .65)
+      dummy.updateMatrix()
+      grove.setMatrixAt(i, dummy.matrix)
+    }
+    this.scene.add(grove)
+    this.actors = ['triceratops', 'raptor', 'pteranodon'].map((type, i) => {
+      const { rig, parts } = createStylizedDinoMesh(type, NEON_COLORS[i].hex)
       const root = new THREE.Group()
       root.add(rig)
       attachUnitDecor(root, UNIT_TYPES[type], type)
       this.scene.add(root)
-      const spec = UNIT_TYPES[type]
-      this.actors.push({
-        root, rig, parts, type,
-        x: 900 + this.rand() * 1000,
-        y: 650 + this.rand() * 700,
-        angle: this.rand() * Math.PI * 2,
-        turn: 0,
-        speed: spec.speed * (type === 'pteranodon' ? 0.55 : 0.32),
-        animPhase: this.rand() * 10,
-      })
-    }
-
+      return { root, rig, parts, type, animPhase: i * 2, vx: 10, vy: 0 }
+    })
     this.elapsed = 0
-    this.lastTs = performance.now()
     this.rafId = 0
     this.frame = this.frame.bind(this)
-    this.rafId = requestAnimationFrame(this.frame)
+  }
+
+  setRunning(active) {
+    cancelAnimationFrame(this.rafId)
+    if (active) {
+      this.lastTs = performance.now()
+      this.nextDraw = this.lastTs
+      this.rafId = requestAnimationFrame(this.frame)
+    }
   }
 
   frame(ts) {
-    const dt = Math.min(0.05, (ts - this.lastTs) / 1000)
+    this.rafId = requestAnimationFrame(this.frame)
+    if (ts < this.nextDraw) return
+    const interval = 1000 / 24
+    this.nextDraw = ts + interval - ((ts - this.nextDraw) % interval)
+    const dt = Math.min(.1, (ts - this.lastTs) / 1000)
     this.lastTs = ts
     this.elapsed += dt
     const w = this.canvas.clientWidth
@@ -1984,60 +2078,33 @@ export class LobbyScene3D {
     if (w > 0 && h > 0 && (w !== this.lastW || h !== this.lastH)) {
       this.lastW = w
       this.lastH = h
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(1000000 / (w * h))))
       this.renderer.setSize(w, h, false)
-      this.camera.aspect = w / h
+      // Compose the herd in the clear space to the right of the play buttons.
+      this.camera.setViewOffset(w, h, -w * (w > 720 ? .24 : .22), h * (w > 720 ? -.035 : -.15), w, h)
       this.camera.updateProjectionMatrix()
     }
 
-    // Slow cinematic orbit over the valley
-    const a = this.elapsed * 0.035 + 0.6
-    const cx = W / 2 + Math.cos(a) * 260
-    const cz = H / 2 + Math.sin(a) * 180
-    const radius = 820
-    this.camera.position.set(cx + Math.cos(a + 1.9) * radius, 430, cz + Math.sin(a + 1.9) * radius)
-    this.camera.lookAt(cx, 0, cz)
-    this.sky.position.copy(this.camera.position)
-    this.sun.position.set(cx - 600, 1100, cz - 420)
-    this.sun.target.position.set(cx, 0, cz)
-    this.sun.target.updateMatrixWorld()
-    const sc = this.sun.shadow.camera
-    if (sc.right !== 1300) {
-      sc.left = -1300
-      sc.right = 1300
-      sc.top = 1300
-      sc.bottom = -1300
-      sc.updateProjectionMatrix()
-    }
-
-    this.waterMeshes.forEach((m, i) => {
-      m.position.y = 0.6 + Math.sin(this.elapsed * 2 + i) * 0.12
-    })
-    for (const entry of this.campEntries.values()) waveFlag(entry, this.elapsed, entry.group.position.x)
-
-    for (const act of this.actors) {
-      act.turn += (this.rand() - 0.5) * dt * 1.6
-      act.turn *= 0.98
-      act.angle += act.turn * dt
-      if (act.x < 500 || act.x > W - 500 || act.y < 400 || act.y > H - 400) {
-        const toC = Math.atan2(H / 2 - act.y, W / 2 - act.x)
-        act.angle += Math.sin(toC - act.angle) * dt * 1.5
-      }
-      act.x += Math.cos(act.angle) * act.speed * dt
-      act.y += Math.sin(act.angle) * act.speed * dt
-      act.animPhase += dt * (act.type === 'pteranodon' ? 9 : act.type === 'raptor' ? 11 : 7)
-      act.vx = Math.cos(act.angle) * act.speed
-      act.vy = Math.sin(act.angle) * act.speed
-      act.root.position.set(act.x, 0, act.y)
-      act.rig.rotation.y = -act.angle
+    const a = .35 + Math.sin(this.elapsed * .08) * .2
+    const distance = Math.max(220, 320 / this.camera.aspect)
+    this.camera.position.set(Math.sin(a) * distance, distance * .48, Math.cos(a) * distance)
+    this.camera.lookAt(0, 17, 0)
+    const wave = (this.elapsed * .38) % 1
+    this.ripple.scale.set(4 + 16 * wave, 2 + 8 * wave, 1)
+    this.ripple.material.opacity = .42 * Math.sin(wave * Math.PI)
+    this.actors.forEach((act, i) => {
+      const phase = this.elapsed * (.19 + .08 * i) + i * 1.7
+      const stride = i === 2 ? 72 : 26
+      act.root.position.set((i - 1) * 16 + Math.sin(phase) * stride, 0, Math.cos(phase) * 14 + (1 - i) * 13)
+      act.rig.rotation.y = Math.atan2(Math.sin(phase) * 14, Math.cos(phase) * stride)
+      act.animPhase += dt * (i === 0 ? 2 : 5)
       animateRig(act, act)
-    }
-
+    })
     this.renderer.render(this.scene, this.camera)
-    this.rafId = requestAnimationFrame(this.frame)
   }
 
   dispose() {
     cancelAnimationFrame(this.rafId)
-    disposeScene(this.scene, this.renderer, this.disposables)
+    disposeScene(this.scene, this.renderer)
   }
 }

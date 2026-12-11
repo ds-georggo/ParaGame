@@ -1,32 +1,8 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import { BOT_NAMES, BUILDING_TYPES, NEON_COLORS, UNIT_LIST } from '../game/constants'
-import { LobbyScene3D } from '../game/renderer3d'
-import {
-  buildInviteLink,
-  createLobbyChannel,
-  generateRoomCode,
-  getRoomCodeFromUrl,
-  isSupabaseConfigured,
-  supabase,
-} from '../lib/supabase'
+import { buildInviteLink, generateRoomCode, getRoomCodeFromUrl, isSupabaseConfigured } from '../lib/roomCodes'
 import { DinoIcon } from './DinoIcons'
-
-function LobbyBackgroundCanvas() {
-  const canvasRef = useRef(null)
-
-  useEffect(() => {
-    if (!canvasRef.current) return undefined
-    let scene = null
-    try {
-      scene = new LobbyScene3D(canvasRef.current)
-    } catch (err) {
-      console.error('3D lobby scene failed to start', err)
-    }
-    return () => scene?.dispose()
-  }, [])
-
-  return <canvas ref={canvasRef} className="lobby-bg-canvas" aria-hidden="true" />
-}
+import { ValleyExhibit } from './ValleyExhibit'
 
 function buildFourFactionRoster(humans) {
   const usedColors = new Set()
@@ -73,6 +49,7 @@ export function Lobby({ clientId, onStartMatch }) {
   const [roomCode, setRoomCode] = useState(() => initialRoomFromUrl || generateRoomCode())
   const [mode, setMode] = useState(() => (initialRoomFromUrl ? 'multiplayer' : 'singleplayer'))
   const [copied, setCopied] = useState(false)
+  const [realtime, setRealtime] = useState(null)
 
   // Multiplayer room state (powered by reliable Broadcast peer discovery)
   const [roomStatus, setRoomStatus] = useState('disconnected') // disconnected | connecting | connected | error
@@ -87,7 +64,21 @@ export function Lobby({ clientId, onStartMatch }) {
     localStorage.setItem('paragame_name', playerName)
   }, [playerName, selectedColor])
 
-  // Manage Supabase Realtime Broadcast peer discovery & match_start on dedicated lobby channel
+  useEffect(() => {
+    if (mode !== 'multiplayer' || !isSupabaseConfigured || realtime) return
+    let active = true
+    setRoomStatus('connecting')
+    import('../lib/supabase').then((module) => {
+      if (active) setRealtime(module)
+    }, (error) => {
+      if (active) {
+        console.error('Cannot load multiplayer:', error)
+        setRoomStatus('error')
+      }
+    })
+    return () => { active = false }
+  }, [mode, realtime])
+
   useEffect(() => {
     if (mode !== 'multiplayer' || !isSupabaseConfigured) {
       setRoomStatus('disconnected')
@@ -104,6 +95,8 @@ export function Lobby({ clientId, onStartMatch }) {
       return
     }
 
+    if (!realtime) return
+    const { createLobbyChannel, supabase } = realtime
     let cancelled = false
     setRoomStatus('connecting')
     joinedAtRef.current = Date.now()
@@ -208,7 +201,7 @@ export function Lobby({ clientId, onStartMatch }) {
     }
     // Reconnect when roomCode or mode changes; name/color updates are broadcast below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, roomCode, clientId])
+  }, [mode, roomCode, clientId, realtime])
 
   // Broadcast name/color updates live while connected
   useEffect(() => {
@@ -251,12 +244,13 @@ export function Lobby({ clientId, onStartMatch }) {
     }
   }
 
-  const handleStartSingleplayer = () => {
+  const handleStartSingleplayer = (tutorial = false) => {
     const roster = buildFourFactionRoster([
       { clientId, name: playerName.trim() || 'Commander', color: selectedColor },
     ])
     onStartMatch({
       mode: 'singleplayer',
+      tutorial,
       roomCode: 'SOLO',
       factions: roster,
       localFactionId: roster[0].id,
@@ -298,176 +292,103 @@ export function Lobby({ clientId, onStartMatch }) {
   }
 
   return (
-    <div className="lobby-shell">
-      <LobbyBackgroundCanvas />
-      <div className="lobby-vignette" aria-hidden="true" />
+    <main className="lobby-shell">
       <div className="lobby-card">
         <header className="lobby-header">
           <div className="lobby-brand">
-            <div className="brand-crest" style={{ '--crest-color': selectedColor }}>
+            <div className="brand-crest">
               <div className="crest-inner">
-                <DinoIcon type="trex" color={selectedColor} size={42} />
+                <DinoIcon type="trex" color={selectedColor} size={36} />
               </div>
             </div>
-            <div>
-              <h1>PARAGAME</h1>
-              <p className="lobby-subtitle">Prehistoric Real-Time Strategy • 80% Territory Camp Domination</p>
-            </div>
+            <strong>ParaGame</strong>
           </div>
-          <div className="status-pill">
-            <span className={`status-dot ${isSupabaseConfigured ? 'online' : 'offline'}`} />
-            {isSupabaseConfigured ? 'Supabase Realtime Ready' : 'Offline Mode'}
-          </div>
+          <span className="landing-edition">Prehistoric strategy</span>
         </header>
 
-        <div className="lobby-grid">
-          <section className="lobby-panel">
-            <h2>Commander Setup</h2>
-
-            <label className="field-label">
-              <span>Player Name</span>
-              <input
-                type="text"
-                maxLength={18}
-                value={playerName}
-                onChange={(e) => setPlayerName(e.target.value)}
-                placeholder="Enter commander name"
-              />
-            </label>
-
-            <div className="field-label">
-              <span>Faction Banner Color</span>
-              <div className="color-picker">
-                {NEON_COLORS.map((c) => {
-                  const active = selectedColor === c.hex
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      className={`color-swatch ${active ? 'active' : ''}`}
-                      style={{
-                        backgroundColor: c.hex,
-                        boxShadow: active ? `0 0 16px ${c.hex}` : 'none',
-                      }}
-                      title={c.name}
-                      onClick={() => setSelectedColor(c.hex)}
-                    />
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className="mode-tabs">
-              <button
-                type="button"
-                className={`mode-tab ${mode === 'singleplayer' ? 'active' : ''}`}
-                onClick={() => setMode('singleplayer')}
-              >
-                Singleplayer (vs 3 AI Bots)
-              </button>
-              <button
-                type="button"
-                className={`mode-tab ${mode === 'multiplayer' ? 'active' : ''}`}
-                onClick={() => setMode('multiplayer')}
-              >
-                Multiplayer Room
-              </button>
-            </div>
-
-            <div className="field-label">
-              <span>Room Code (Channel: paragame-{roomCode.toUpperCase() || '...'})</span>
-              <div className="room-row">
-                <input
-                  type="text"
-                  maxLength={12}
-                  value={roomCode}
-                  onChange={(e) =>
-                    setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))
-                  }
-                  placeholder="ROOM CODE"
-                />
-                <button
-                  type="button"
-                  className="secondary-btn"
-                  onClick={() => setRoomCode(generateRoomCode())}
-                >
-                  Generate
-                </button>
-                <button type="button" className="secondary-btn" onClick={handleCopyInvite}>
-                  {copied ? 'Copied!' : 'Copy Invite Link'}
-                </button>
-              </div>
-            </div>
-
+        <div className="landing-hero">
+          <div className="landing-copy">
             {mode === 'singleplayer' ? (
-              <button
-                type="button"
-                className="primary-btn"
-                style={{ '--accent': selectedColor }}
-                onClick={handleStartSingleplayer}
-              >
-                Play Singleplayer (vs 3 AI Bots)
-              </button>
+              <>
+                <p className="landing-kicker">Four clans · Ten nests</p>
+                <h1>Raise a herd.<br /><em>Rule the valley.</em></h1>
+                <p className="landing-intro">Gather supplies, hatch dinosaurs and claim wild nests. Hold eight nests for fifteen seconds to win.</p>
+                <button type="button" className="landing-play" onClick={() => handleStartSingleplayer()}>
+                  Play solo <span>vs. 3 AI clans</span><b aria-hidden="true">→</b>
+                </button>
+                <div className="landing-actions">
+                  <button type="button" onClick={() => handleStartSingleplayer(true)}>Learn to play <small>Guided tutorial</small></button>
+                  <button type="button" onClick={() => setMode('multiplayer')}>Multiplayer <small>Create or join a room</small></button>
+                </div>
+              </>
             ) : (
-              <div className="mp-actions">
-                <div className="mp-status-line">
-                  <span>
-                    Room Status:{' '}
-                    <strong className={`mp-state-${roomStatus}`}>
-                      {roomStatus === 'connected'
-                        ? `Connected (${peers.length}/4 Players)`
-                        : roomStatus === 'connecting'
-                          ? 'Connecting to Supabase Realtime...'
-                          : roomStatus === 'error'
-                            ? 'Connection Error'
-                            : 'Disconnected'}
-                    </strong>
-                  </span>
-                  <span className="mp-hint">Empty slots auto-fill with AI Bots</span>
-                </div>
-                {isHost ? (
-                  <button
-                    type="button"
-                    className="primary-btn"
-                    style={{ '--accent': selectedColor }}
-                    disabled={roomStatus !== 'connected'}
-                    onClick={handleStartMultiplayer}
-                  >
-                    Launch Multiplayer Match ({peers.length} Human + {Math.max(0, 4 - peers.length)} AI)
-                  </button>
-                ) : (
-                  <div className="waiting-banner">
-                    Waiting for Host ({peers[0]?.name || 'Host'}) to launch the match...
+              <section className="landing-room">
+                <button className="landing-back" type="button" onClick={() => setMode('singleplayer')}>← Back to start</button>
+                <h1>Multiplayer room</h1>
+                <p>Share the code or invite link. Any empty seats go to AI clans.</p>
+                <div className="field-label">
+                  <label htmlFor="room-code">Room code</label>
+                  <div className="room-row">
+                    <input id="room-code" maxLength={12} value={roomCode} placeholder="ROOM CODE"
+                      onChange={(e) => setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))} />
+                    <button type="button" className="secondary-btn" onClick={() => setRoomCode(generateRoomCode())}>Generate</button>
+                    <button type="button" className="secondary-btn" disabled={!roomCode} onClick={handleCopyInvite}>
+                      {copied ? 'Copied!' : 'Copy Invite Link'}
+                    </button>
                   </div>
-                )}
-              </div>
-            )}
-          </section>
-
-          <section className="lobby-panel">
-            <h2>4-Faction Match Roster</h2>
-            <div className="roster-list">
-              {previewRoster.map((f, idx) => (
-                <div key={f.id} className="roster-row">
-                  <span
-                    className="roster-dot"
-                    style={{ backgroundColor: f.color, boxShadow: `0 0 10px ${f.color}` }}
-                  />
-                  <span className="roster-name">
-                    {f.name}
-                    {f.clientId === clientId && <em className="tag-you">YOU</em>}
-                    {mode === 'multiplayer' && !f.isBot && idx === 0 && (
-                      <em className="tag-host">HOST</em>
-                    )}
-                  </span>
-                  <span className="roster-slot">
-                    {f.isBot ? 'AI Bot' : 'Human'} • Corner {idx + 1}
-                  </span>
                 </div>
-              ))}
+                <div className="mp-actions">
+                  <span className={`mp-status-line mp-state-${roomStatus}`} role="status">
+                    {!isSupabaseConfigured ? 'Multiplayer is not configured on this host.' : ({
+                      connected: `Connected (${peers.length}/4 players)`,
+                      connecting: 'Connecting to the room…',
+                      error: 'Connection failed. Return to the start screen to retry.',
+                      disconnected: 'Disconnected',
+                    })[roomStatus]}
+                  </span>
+                  {isHost ? (
+                    <button type="button" className="primary-btn" disabled={roomStatus !== 'connected'} onClick={handleStartMultiplayer}>
+                      Launch match · {peers.length} human + {Math.max(0, 4 - peers.length)} AI
+                    </button>
+                  ) : <div className="waiting-banner">Waiting for {peers[0]?.name || 'the host'} to launch…</div>}
+                </div>
+                <div className="roster-list">
+                  {previewRoster.map((f, idx) => (
+                    <div key={f.id} className="roster-row">
+                      <span className="roster-dot" style={{ backgroundColor: f.color }} />
+                      <span className="roster-name">
+                        {f.name}
+                        {f.clientId === clientId && <em className="tag-you">YOU</em>}
+                        {!f.isBot && idx === 0 && <em className="tag-host">HOST</em>}
+                      </span>
+                      <span className="roster-slot">{f.isBot ? 'AI Bot' : 'Human'} · Corner {idx + 1}</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
+          </div>
+          <ValleyExhibit />
+        </div>
+        <div className="landing-details">
+          <details>
+            <summary><span className="roster-dot" style={{ backgroundColor: selectedColor }} /> Commander <strong>{playerName || 'Commander'}</strong></summary>
+            <div className="details-body">
+              <label className="field-label">Player name
+                <input maxLength={18} value={playerName} onChange={(e) => setPlayerName(e.target.value)} />
+              </label>
+              <div className="field-label">Faction banner
+                <div className="color-picker">{NEON_COLORS.map((c) => (
+                  <button key={c.id} type="button" aria-label={c.name} title={c.name}
+                    aria-pressed={selectedColor === c.hex} className={`color-swatch ${selectedColor === c.hex ? 'active' : ''}`}
+                    style={{ backgroundColor: c.hex }} onClick={() => setSelectedColor(c.hex)} />
+                ))}</div>
+              </div>
             </div>
-
-            <h2 style={{ marginTop: '18px' }}>Dinosaur Units & Controls</h2>
+          </details>
+          <details>
+            <summary>Field guide <strong>Dinosaurs &amp; controls</strong></summary>
+            <div className="details-body">
             <div className="unit-legend">
               {UNIT_LIST.map((u) => (
                 <div key={u.id} className="legend-card">
@@ -508,9 +429,10 @@ export function Lobby({ clientId, onStartMatch }) {
                 <strong>Victory:</strong> Hold <strong>80% of all camps (8/10)</strong> for <strong>15 seconds</strong>!
               </li>
             </ul>
-          </section>
+            </div>
+          </details>
         </div>
       </div>
-    </div>
+    </main>
   )
 }

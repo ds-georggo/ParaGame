@@ -18,9 +18,17 @@ import { Renderer3D } from '../game/renderer3d'
 import { createTerrainCanvas } from '../game/terrain'
 import { createRoomChannel, supabase } from '../lib/supabase'
 import { DinoIcon } from './DinoIcons'
+import { CommandPanel } from './CommandPanel'
 
 const MINI_W = 210
 const MINI_H = 150
+
+const LESSON = [
+  ['Find your Forager', 'Rival clans wait while you learn. Click a Forager at your nest, or press the period key (.) to select an idle worker.', 'Select a Forager'],
+  ['Bring home wood', 'With a Forager selected, right-click a tree marked Wood. The worker gathers a bundle, then delivers it automatically.', 'Gather nearby wood'],
+  ['Hatch a raider', 'Press E or choose Raptor in Clan Commands. Watch the hatchery queue until the new Velociraptor emerges.', 'Train a Raptor'],
+  ['Claim a wild nest', 'Space selects your army. Right-click a wild nest and stay inside its ring for four seconds. The practice nest has no guards.', 'Send army to practice nest'],
+]
 
 function applyCommand(engine, c) {
   switch (c.k) {
@@ -81,15 +89,17 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
   const groupsRef = useRef({ 1: [], 2: [], 3: [] })
   const lastClickRef = useRef({ time: 0, unitId: null })
   const idleCursorRef = useRef(0)
+  const practiceNest = useRef(null)
 
   const localId = matchConfig.localFactionId
   const isAuthority = matchConfig.mode === 'singleplayer' || matchConfig.hostClientId === clientId
+  const guided = matchConfig.mode === 'singleplayer' && matchConfig.tutorial === true
+  const [lessonStep, setLessonStep] = useState(0)
 
   const [hud, setHud] = useState(null)
   const [mode, setMode] = useState(null)
   const [muted, setMuted] = useState(soundEngine.isMuted())
   const [netConnected, setNetConnected] = useState(matchConfig.mode === 'singleplayer')
-  const [hoveredTip, setHoveredTip] = useState(null)
   const [, setSelVersion] = useState(0)
 
   const broadcastEvent = useCallback((event, payload) => {
@@ -122,9 +132,12 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       selectedCampRef.current = campId
       selectedBuildingRef.current = buildingId
       if (campId !== null) prodCampRef.current = campId
+      if (guided && engineRef.current?.units.some((u) => u.factionId === localId && u.type === 'forager' && selectedIdsRef.current.has(u.id))) {
+        setLessonStep((s) => s === 0 ? 1 : s)
+      }
       refreshSel()
     },
-    [refreshSel],
+    [guided, localId, refreshSel],
   )
 
   const getProdCamp = useCallback(() => {
@@ -137,7 +150,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     )
   }, [localId])
 
-  useEffect(() => {
+  const openMatch = useCallback(() => {
     const terrainCanvas = createTerrainCanvas(matchConfig.seed || 1337)
     const fog = new FogOfWar()
     fogRef.current = fog
@@ -149,10 +162,18 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       callbacks: {
         onSpawn: (unitType, factionId) => {
           if (factionId === localId || unitType === 'trex') soundEngine.playSpawn(unitType)
+          if (guided && factionId === localId && unitType === 'raptor') {
+            const next = practiceNest.current?.ownerId === localId ? LESSON.length : 3
+            setLessonStep((s) => s === 2 ? next : s)
+          }
+        },
+        onDelivery: (owner, resource) => {
+          if (guided && owner === localId && resource === 'wood') setLessonStep((s) => s === 1 ? 2 : s)
         },
         onAttack: (isApex) => soundEngine.playChomp(isApex),
         onCampCaptured: (campId, ownerId) => {
           soundEngine.playCampCaptured(ownerId === localId)
+          if (guided && ownerId === localId) setLessonStep((s) => s === 3 ? 4 : s)
           if (isAuthority && matchConfig.mode === 'multiplayer') {
             broadcastEvent('camp_captured', { campId, ownerId })
           }
@@ -176,6 +197,11 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     if (startCamp) {
       // Center 3D AoE4 camera directly on the player's starting Great Nest
       cameraRef.current = { x: startCamp.x, y: startCamp.y, zoom: 1.05 }
+      if (guided) {
+        const distance = (c) => Math.hypot(c.x - startCamp.x, c.y - startCamp.y)
+        practiceNest.current = engine.camps.filter((c) => c.ownerId === null).sort((a, b) => distance(a) - distance(b))[0]
+        engine.units = engine.units.filter((u) => u.factionId !== WILD_FACTION_ID || u.homeCampId !== practiceNest.current.id)
+      }
     }
     fog.update(engine, localId)
     setHud(engine.getHudState())
@@ -233,7 +259,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       lastTs = ts
       frameCount += 1
 
-      engine.step(dt)
+      engine.step(dt, !guided)
 
       if (selectedIdsRef.current.size > 0) {
         const alive = new Set(engine.units.map((u) => u.id))
@@ -316,12 +342,22 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
         const mini = miniRef.current
         if (mini) {
+          const mw = mini.clientWidth
+          const mh = mini.clientHeight
+          const dpr = Math.min(window.devicePixelRatio || 1, 2)
+          const pixelW = Math.max(1, Math.round(mw * dpr))
+          const pixelH = Math.max(1, Math.round(mh * dpr))
+          if (mini.width !== pixelW || mini.height !== pixelH) {
+            mini.width = pixelW
+            mini.height = pixelH
+          }
           const mctx = mini.getContext('2d')
+          mctx.setTransform(pixelW / Math.max(1, mw), 0, 0, pixelH / Math.max(1, mh), 0, 0)
           const quad = r3d.getVisibleGroundQuad(cssW, cssH)
           renderMinimap({
             ctx: mctx,
-            width: MINI_W,
-            height: MINI_H,
+            width: mw,
+            height: mh,
             terrainCanvas,
             fog,
             engine,
@@ -359,7 +395,14 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       if (supabase && channel) supabase.removeChannel(channel)
       if (channelRef.current === channel) channelRef.current = null
     }
-  }, [matchConfig, clientId, isAuthority, broadcastEvent, localId, refreshSel])
+  }, [matchConfig, clientId, isAuthority, broadcastEvent, localId, refreshSel, guided])
+
+  useEffect(() => {
+    let close
+    // Let the loading state paint; a discarded StrictMode mount never allocates a world.
+    const pending = requestAnimationFrame(() => { close = openMatch() })
+    return () => { cancelAnimationFrame(pending); close?.() }
+  }, [openMatch])
 
   const combatIds = useCallback(() => {
     const engine = engineRef.current
@@ -866,7 +909,6 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     [hud],
   )
 
-  const faction = engine?.getFaction(localId)
   const prodCamp = getProdCamp()
   const selUnits = engine ? engine.units.filter((u) => selectedIdsRef.current.has(u.id)) : []
   const selBuilding = engine?.buildings.find((b) => b.id === selectedBuildingRef.current) || null
@@ -876,20 +918,37 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
   const typeCounts = {}
   for (const u of selUnits) typeCounts[u.type] = (typeCounts[u.type] || 0) + 1
 
-  const costText = (s) =>
-    [
-      s.foodCost ? `${s.foodCost} Food` : null,
-      s.woodCost ? `${s.woodCost} Wood` : null,
-      s.stoneCost ? `${s.stoneCost} Stone` : null,
-      s.amberCost ? `${s.amberCost} Amber` : null,
-    ]
-      .filter(Boolean)
-      .join(', ')
-
   const requiredCamps = Math.ceil(10 * DOMINATION_THRESHOLD)
 
+  const practiceAction = () => {
+    if (lessonStep === 2) { handleQueue('raptor'); return }
+    if (lessonStep === 3) {
+      const target = practiceNest.current
+      const army = engine.units.filter((u) => u.factionId === localId && !UNIT_TYPES[u.type].isWorker)
+      if (!army.length || !target) return
+      const ids = army.map((u) => u.id)
+      setSelection(ids)
+      dispatch({ k: 'move', f: localId, ids, x: target.x, y: target.y, tc: target.id })
+      cameraRef.current.x = target.x
+      cameraRef.current.y = target.y
+      return
+    }
+    const workers = engine.units.filter((u) => u.factionId === localId && u.type === 'forager')
+    const worker = workers.find((u) => selectedIdsRef.current.has(u.id)) || workers.find((u) => !u.hasOrder) || workers[0]
+    if (!worker) return
+    setSelection([worker.id])
+    cameraRef.current.x = worker.x
+    cameraRef.current.y = worker.y
+    if (lessonStep === 1) {
+      const distance = (r) => Math.hypot(r.x - worker.x, r.y - worker.y)
+      const tree = engine.resources.filter((r) => r.type === 'wood' && r.amount > 0 && fogRef.current.isExplored(r.x, r.y))
+        .sort((a, b) => distance(a) - distance(b))[0]
+      if (tree) dispatch({ k: 'gather', f: localId, ids: [worker.id], node: tree.id })
+    }
+  }
+
   return (
-    <div className={`game-viewport ${mode ? 'mode-active' : ''}`}>
+    <div className={`game-viewport ${mode ? 'mode-active' : ''}`} data-lesson={guided ? lessonStep : undefined}>
       {/* ZONE 1: FIXED 44px TOP RESOURCE & ERA BAR (NEVER OVERLAPS MAP) */}
       {hud && me && (
         <header className="top-bar">
@@ -922,9 +981,10 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                 type="button"
                 className="idle-worker-btn"
                 onClick={handleSelectIdleForager}
+                aria-label={`Select an idle Forager (${me.idleForagers} available)`}
                 title="Click or press [.] to select & center on an idle Forager"
               >
-                Idle Forager: {me.idleForagers} [.]
+                Idle<span className="top-wide"> Forager</span>: {me.idleForagers} [.]
               </button>
             )}
           </div>
@@ -932,7 +992,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
           <div className="top-right-info">
             <span className="epoch-name">{me.epoch}</span>
             <span className="match-timer">{formatTime(hud.time)}</span>
-            <span className="dom-chip">Territory {me.campPercent}%</span>
+            <span className="dom-chip" title="Territory control"><span className="top-wide">Territory </span>{me.campPercent}%</span>
             <span className="room-chip">
               {matchConfig.mode === 'multiplayer' ? (
                 <>
@@ -940,14 +1000,14 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                   Room {matchConfig.roomCode}
                 </>
               ) : (
-                'Solo vs 3 AI'
+                guided ? 'Guided practice' : 'Solo vs 3 AI'
               )}
             </span>
             <button type="button" className="wood-btn" onClick={handleCenterOnNest} title="Center on Great Nest [H]">
               Nest [H]
             </button>
-            <button type="button" className="wood-btn" onClick={handleToggleMute} title="Toggle sound (M)">
-              {muted ? 'Sound: Off' : 'Sound: On'}
+            <button type="button" className="wood-btn" onClick={handleToggleMute} title="Toggle sound (M)" aria-pressed={!muted}>
+              {muted ? 'Muted' : 'Sound on'}
             </button>
             <button type="button" className="wood-btn danger" onClick={onExitToLobby}>
               Exit
@@ -969,7 +1029,21 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
         />
         <div ref={dragElRef} className="drag-select-box" style={{ display: 'none' }} />
 
-        {hud && (
+        {!hud && <div className="valley-loading" role="status">Preparing the valley…</div>}
+        {hud && guided && (
+          <aside className="victory-panel practice-guide" aria-label="Guided tutorial">
+            <div className="practice-progress">Field lesson · {Math.min(lessonStep + 1, LESSON.length)} / {LESSON.length}</div>
+            <div aria-live="polite">
+              <h2>{LESSON[lessonStep]?.[0] || 'Your clan is ready.'}</h2>
+              <p>{LESSON[lessonStep]?.[1] || 'You can feed a clan, hatch a herd and claim territory. In a full match, hold 8 of 10 nests for 15 seconds to win.'}</p>
+            </div>
+            <button type="button" className="primary-btn" onClick={lessonStep === LESSON.length ? onPlayAgain : practiceAction}>
+              {LESSON[lessonStep]?.[2] || 'Start a solo match'}
+            </button>
+            <button type="button" className="landing-back" onClick={onExitToLobby}>Leave tutorial</button>
+          </aside>
+        )}
+        {hud && !guided && (
           <aside className="victory-panel">
             <div className="vp-title">PATHS TO VICTORY &amp; SCORE</div>
             <div className="vp-sub">
@@ -1025,20 +1099,25 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
 
       {/* ZONE 3: FIXED 188px BOTTOM COMMAND HUD (ZERO CLIPPING) */}
       {hud && !hud.matchOver && me && (
-        <footer className="bottom-hud">
-          <div className="minimap-frame">
-            <canvas
-              ref={miniRef}
-              width={MINI_W}
-              height={MINI_H}
-              className="minimap-canvas"
-              onMouseDown={moveCameraFromMini}
-              onMouseMove={(e) => e.buttons & 1 && moveCameraFromMini(e)}
-              onContextMenu={(e) => e.preventDefault()}
-            />
-          </div>
+        <footer className="bottom-hud" aria-label="Field command deck">
+          <section className="minimap-frame" aria-label="Territory map">
+            <header className="hud-heading"><h2>Valley map</h2><span className="map-north" aria-hidden="true">N</span></header>
+            <div className="minimap-well">
+              <canvas
+                ref={miniRef}
+                width={MINI_W}
+                height={MINI_H}
+                className="minimap-canvas"
+                aria-label="Territory map. Click or drag to move the camera."
+                onMouseDown={moveCameraFromMini}
+                onMouseMove={(e) => e.buttons & 1 && moveCameraFromMini(e)}
+                onContextMenu={(e) => e.preventDefault()}
+              />
+            </div>
+          </section>
 
-          <div className="inspector">
+          <section className="inspector" aria-label="Selection inspector">
+            <header className="hud-heading"><h2>Field notes</h2><span>{selBuilding ? 'Structure' : selUnits.length ? 'Herd' : 'Great Nest'}</span></header>
             {selBuilding ? (
               <div className="insp-main">
                 <div className="insp-portrait">
@@ -1089,7 +1168,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                     {Object.entries(typeCounts).map(([t, n]) => (
                       <div key={t} className="group-chip" title={UNIT_TYPES[t].name}>
                         <DinoIcon type={t} color={me.color} size={30} />
-                        <span>{n}</span>
+                        <span>{n} × {UNIT_TYPES[t].shortName}</span>
                       </div>
                     ))}
                   </div>
@@ -1111,10 +1190,8 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                           }}
                         />
                       </div>
-                      <div className="insp-stats">
-                        Production camp • HP {Math.round((selCamp || prodCamp).hp)}/{(selCamp || prodCamp).maxHp} •
-                        Click a Nest to switch
-                      </div>
+                      <div className="insp-stats">HP {Math.round((selCamp || prodCamp).hp)} / {(selCamp || prodCamp).maxHp}</div>
+                      <div className="insp-role">Active hatchery. Select an owned nest to change it.</div>
                     </>
                   )}
                 </div>
@@ -1122,10 +1199,10 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
             )}
 
             <div className="queue-strip">
-              <span className="queue-label">Hatchery</span>
+              <span className="queue-label" title={prodCamp?.name}>Hatchery</span>
               {prodCamp?.queue.length ? (
                 prodCamp.queue.map((q, i) => (
-                  <div key={`${q.type}-${i}`} className="queue-icon" title={UNIT_TYPES[q.type].name}>
+                  <div key={`${q.type}-${i}`} className="queue-icon" title={`${UNIT_TYPES[q.type].name}: ${i ? 'Queued' : `${Math.ceil(q.remaining)}s remaining`}`} aria-label={UNIT_TYPES[q.type].name}>
                     <DinoIcon type={q.type} color={me.color} size={26} />
                     {i === 0 && (
                       <div className="queue-progress" style={{ width: `${(1 - q.remaining / q.total) * 100}%` }} />
@@ -1133,176 +1210,15 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
                   </div>
                 ))
               ) : (
-                <span className="queue-empty">idle</span>
+                <span className="queue-empty">No eggs queued</span>
               )}
-              <span className="group-hint">Ctrl+1/2/3 assign group • 1/2/3 select</span>
+              <span className="group-hint" title="Ctrl+1/2/3 assigns a group; 1/2/3 recalls it.">Groups · Ctrl + 1–3</span>
             </div>
-          </div>
+          </section>
 
-          <div className="cmd-panel" onMouseLeave={() => setHoveredTip(null)}>
-            {hoveredTip && (
-              <div className="cmd-tooltip" role="tooltip">
-                <div className="tip-head">
-                  <strong>
-                    {hoveredTip.title}
-                    {hoveredTip.roleTag && <span className="role-pill">{hoveredTip.roleTag}</span>}
-                  </strong>
-                  <span className="tip-key">[{hoveredTip.hotkey}]</span>
-                </div>
-                {hoveredTip.costs && hoveredTip.costs.length > 0 && (
-                  <div className="tip-costs">
-                    {hoveredTip.costs.map((c) => (
-                      <span key={c.label} className={`tip-cost ${c.kind}`}>
-                        {c.value} {c.label}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                {hoveredTip.req && (
-                  <div className={`tip-req ${hoveredTip.reqMet ? 'met' : 'missing'}`}>
-                    {hoveredTip.reqMet ? '✓ ' : '✗ '}Requires: {hoveredTip.req}
-                  </div>
-                )}
-                <div className="tip-desc">{hoveredTip.desc}</div>
-              </div>
-            )}
-            <div className="cmd-grid">
-              {UNIT_LIST.map((u) => {
-                const missing = u.requiresBuilding && !engine.hasCompletedBuilding(localId, u.requiresBuilding)
-                const ok =
-                  !missing &&
-                  prodCamp &&
-                  engine.canAffordUnit(faction, u.id) &&
-                  engine.getFactionSupplyUsed(localId) < engine.getFactionSupplyCap(localId)
-                const costs = [
-                  u.foodCost ? { kind: 'food', label: 'Food', value: u.foodCost } : null,
-                  u.woodCost ? { kind: 'wood', label: 'Wood', value: u.woodCost } : null,
-                  u.stoneCost ? { kind: 'stone', label: 'Stone', value: u.stoneCost } : null,
-                  u.amberCost ? { kind: 'amber', label: 'Amber', value: u.amberCost } : null,
-                ].filter(Boolean)
-                const tip = {
-                  title: `Train ${u.name}`,
-                  roleTag: u.roleTag,
-                  hotkey: u.hotkey,
-                  costs,
-                  req: u.requiresBuilding ? BUILDING_TYPES[u.requiresBuilding].name : null,
-                  reqMet: !missing,
-                  desc: `${u.role} • ${u.strengths} (${u.maxHp} HP, ${u.damage} Atk, ${u.armor} Armor)`,
-                }
-                return (
-                  <button
-                    key={u.id}
-                    type="button"
-                    className={`cmd-btn ${ok ? '' : 'locked'}`}
-                    aria-disabled={!ok}
-                    onClick={() => ok && handleQueue(u.id)}
-                    onMouseEnter={() => setHoveredTip(tip)}
-                  >
-                    <span className="hotkey-badge">{u.hotkey}</span>
-                    <DinoIcon type={u.id} color={me.color} size={24} />
-                    <span className="cmd-label">{u.shortName}</span>
-                  </button>
-                )
-              })}
-              {BUILDING_LIST.map((b) => {
-                const ok = hasForager && faction && engine.canAffordBuilding(faction, b.id)
-                const costs = [
-                  b.woodCost ? { kind: 'wood', label: 'Wood', value: b.woodCost } : null,
-                  b.stoneCost ? { kind: 'stone', label: 'Stone', value: b.stoneCost } : null,
-                  b.amberCost ? { kind: 'amber', label: 'Amber', value: b.amberCost } : null,
-                ].filter(Boolean)
-                const tip = {
-                  title: `Build ${b.name}`,
-                  hotkey: b.hotkey,
-                  costs,
-                  req: 'Forager worker',
-                  reqMet: hasForager,
-                  desc: b.description,
-                }
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    className={`cmd-btn build ${ok ? '' : 'locked'} ${mode === `build:${b.id}` ? 'active' : ''}`}
-                    aria-disabled={!ok}
-                    onClick={() => ok && startBuild(b.id)}
-                    onMouseEnter={() => setHoveredTip(tip)}
-                  >
-                    <span className="hotkey-badge">{b.hotkey}</span>
-                    <DinoIcon type={b.id} color={me.color} size={24} />
-                    <span className="cmd-label">{b.shortName}</span>
-                  </button>
-                )
-              })}
-              <button
-                type="button"
-                className={`cmd-btn ${mode === 'attack_move' ? 'active' : ''}`}
-                onClick={() => startMode('attack_move')}
-                onMouseEnter={() =>
-                  setHoveredTip({
-                    title: 'Attack-Move',
-                    hotkey: 'V',
-                    desc: 'Selected army advances and engages any hostile dinosaurs along the way.',
-                  })
-                }
-              >
-                <span className="hotkey-badge">V</span>
-                <span className="cmd-glyph">⚔</span>
-                <span className="cmd-label">Attack-Move</span>
-              </button>
-              <button
-                type="button"
-                className="cmd-btn"
-                onClick={handleStop}
-                onMouseEnter={() =>
-                  setHoveredTip({
-                    title: 'Stop',
-                    hotkey: 'B',
-                    desc: 'Halts all current movement, gathering, or attack orders.',
-                  })
-                }
-              >
-                <span className="hotkey-badge">B</span>
-                <span className="cmd-glyph">■</span>
-                <span className="cmd-label">Stop</span>
-              </button>
-              <button
-                type="button"
-                className="cmd-btn"
-                onClick={handleHold}
-                onMouseEnter={() =>
-                  setHoveredTip({
-                    title: 'Hold Position',
-                    hotkey: 'N',
-                    desc: 'Selected dinosaurs stand their ground and only attack enemies within reach.',
-                  })
-                }
-              >
-                <span className="hotkey-badge">N</span>
-                <span className="cmd-glyph">⛨</span>
-                <span className="cmd-label">Hold</span>
-              </button>
-              <button
-                type="button"
-                className={`cmd-btn ${mode === 'rally' ? 'active' : ''}`}
-                onClick={() => startMode('rally')}
-                onMouseEnter={() =>
-                  setHoveredTip({
-                    title: 'Set Rally Point',
-                    hotkey: 'G',
-                    desc: 'Plants a faction rally flag so newly hatched combat dinos march there automatically.',
-                  })
-                }
-              >
-                <span className="hotkey-badge">G</span>
-                <span className="cmd-glyph">⚑</span>
-                <span className="cmd-label">Rally Point</span>
-              </button>
-            </div>
-            <button type="button" className="select-all-btn" onClick={handleSelectAllArmy}>
-              Select All Army <span>[Space]</span>
-            </button>
-          </div>
+          <CommandPanel me={me} nest={prodCamp} hasForager={hasForager} mode={mode}
+            onTrain={handleQueue} onBuild={startBuild} onMode={startMode}
+            onStop={handleStop} onHold={handleHold} onArmy={handleSelectAllArmy} />
         </footer>
       )}
 
