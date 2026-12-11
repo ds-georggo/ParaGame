@@ -1751,80 +1751,169 @@ input {
   cursor: not-allowed;
 }
 
-/* In-game Campaign Mission Panel & Advisor Toast */
+/* In-game Campaign Mission Panel (sleek dark-basalt tactical tracker matching bottom HUD) */
 .mission-panel {
-  width: clamp(206px, calc(268 * var(--u)), 330px);
+  width: clamp(228px, calc(292 * var(--u)), 356px);
+  padding: clamp(7px, calc(9 * var(--u)), 12px) clamp(9px, calc(12 * var(--u)), 15px);
+  background:
+    repeating-linear-gradient(117deg, transparent 0 13px, rgba(255, 255, 255, 0.025) 14px, transparent 15px 26px),
+    rgba(24, 28, 22, 0.92);
+  color: #f4e8cd;
+  border: 1px solid #8a734f;
+  border-left: 3px solid #e6b16c;
+  border-radius: 6px 2px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(4px);
+}
+.mission-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 5px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid rgba(186, 160, 114, 0.28);
+}
+.mission-stage-tag {
+  flex-shrink: 0;
+  padding: 1.5px 6px;
+  border-radius: 3px;
+  background: #edb677;
+  color: #251b10;
+  font: 800 clamp(8px, calc(9.5 * var(--u)), 11px)/1.2 "Segoe UI", system-ui, sans-serif;
+  letter-spacing: 0.08em;
+}
+.mission-panel .vp-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  text-align: left;
+  font: 700 clamp(10.5px, calc(12.5 * var(--u)), 15px)/1.15 Georgia, serif;
+  letter-spacing: 0.01em;
+  color: #fff3d8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mission-nests-pill {
+  flex-shrink: 0;
+  padding: 1.5px 6px;
+  border-radius: 3px;
+  background: rgba(255, 240, 200, 0.1);
+  border: 1px solid rgba(218, 194, 146, 0.35);
+  color: #f0d096;
+  font: 700 clamp(8.5px, calc(9.5 * var(--u)), 11px)/1.2 "Segoe UI", system-ui, sans-serif;
 }
 .wave-countdown {
   width: 100%;
-  margin: 2px 0 5px;
-  padding: 4px 7px;
-  border: 1px solid #9e2a2b;
+  margin: 0 0 6px;
+  padding: 4px 8px;
+  border: 1px solid #d4554a;
   border-radius: 4px;
-  background: linear-gradient(180deg, #b83333, #871f1f);
+  background: linear-gradient(180deg, #a62c2b, #781c1c);
   color: #fff6e5;
   font: 600 clamp(9.5px, calc(11 * var(--u)), 13px)/1.2 "Segoe UI", system-ui, sans-serif;
   cursor: pointer;
   text-align: center;
 }
 .wave-countdown:hover {
-  filter: brightness(1.1);
+  filter: brightness(1.12);
 }
 .mission-obj-list {
   list-style: none;
-  margin: 2px 0 5px;
+  margin: 0 0 6px;
   padding: 0;
   display: grid;
-  gap: 3px;
+  gap: 4px;
 }
 .mission-obj-list li {
   display: flex;
-  align-items: baseline;
-  gap: 5px;
-  font-size: clamp(9.5px, calc(11 * var(--u)), 13px);
-  line-height: 1.25;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(255, 245, 222, 0.06);
+  border: 1px solid rgba(180, 162, 126, 0.16);
+  font: 500 clamp(9.5px, calc(11 * var(--u)), 13px)/1.22 "Segoe UI", system-ui, sans-serif;
+  color: #f4ead2;
 }
 .mission-obj-list li.done {
-  color: #2f6b2f;
-  text-decoration: line-through;
-  opacity: 0.85;
+  background: rgba(94, 184, 98, 0.14);
+  border-color: rgba(124, 212, 128, 0.38);
+  color: #bfe8b5;
 }
 .obj-check {
-  font-weight: 700;
+  width: clamp(14px, calc(17 * var(--u)), 20px);
+  height: clamp(14px, calc(17 * var(--u)), 20px);
+  border-radius: 3px;
+  display: grid;
+  place-items: center;
+  font-size: clamp(9px, calc(10.5 * var(--u)), 12px);
+  font-weight: 800;
+  background: rgba(237, 182, 119, 0.16);
+  color: #f0bf78;
   flex-shrink: 0;
+}
+.mission-obj-list li.done .obj-check {
+  background: #3d8f44;
+  color: #f5fff2;
 }
 .obj-label {
   flex: 1;
+  min-width: 0;
 }
 .obj-prog {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.34);
   font-weight: 700;
   font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
-  color: #5b452d;
+  color: #f2cf8d;
   white-space: nowrap;
+}
+.mission-obj-list li.done .obj-prog {
+  background: rgba(61, 143, 68, 0.3);
+  color: #c9f7be;
 }
 .mission-bonus {
   display: flex;
-  justify-content: space-between;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
-  padding: 3px 5px;
-  border-radius: 3px;
-  background: rgba(212, 160, 52, 0.22);
-  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
-  color: #6b4209;
+  padding: 4px 7px;
+  border-radius: 4px;
+  background: rgba(240, 186, 76, 0.13);
+  border: 1px solid rgba(240, 186, 76, 0.36);
+  font: 600 clamp(8.5px, calc(10 * var(--u)), 11.5px)/1.25 "Segoe UI", system-ui, sans-serif;
+  color: #f7d992;
 }
-.mission-bonus.failed {
-  background: rgba(140, 43, 43, 0.14);
-  color: #7c2d2d;
+.mission-bonus.done {
+  background: rgba(94, 184, 98, 0.18);
+  border-color: rgba(124, 212, 128, 0.45);
+  color: #ccf7c2;
+}
+.bonus-star {
+  color: #f7c754;
+  flex-shrink: 0;
+}
+.bonus-text {
+  flex: 1;
+  min-width: 0;
+}
+.mission-bonus strong {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.32);
 }
 .mission-par-row {
   display: flex;
   justify-content: space-between;
-  margin-top: 4px;
-  padding-top: 3px;
-  border-top: 1px solid var(--parch-edge);
-  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
-  color: var(--ink-soft);
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(186, 160, 114, 0.22);
+  font: 600 clamp(8.5px, calc(9.5 * var(--u)), 11px)/1.2 "Segoe UI", system-ui, sans-serif;
+  color: #bfb296;
 }
 .advisor-toast {
   position: absolute;

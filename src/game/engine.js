@@ -1271,13 +1271,18 @@ export class GameEngine {
 
     // Check victory for non-domination scenarios
     const hasDominationObj = s.objectives.some((o) => o.type === 'domination')
+    const activeHoldout = st.objectives.some((o) => o.type === 'surviveSeconds' && !o.done)
     if (!hasDominationObj && st.objectives.length > 0 && st.objectives.every((o) => o.done)) {
       this._endMatch(me, 'Mission Accomplished')
       return
     }
+    // Never soft-lock a player who conquers 100% of all Nests on the map (once any holdout completes)
+    if (!activeHoldout && myCampCount >= this.camps.length) {
+      this._endMatch(me, 'Total Valley Conquest')
+      return
+    }
 
     // Check defeat (lost all nests & units, or lost home nest during an active holdout)
-    const activeHoldout = st.objectives.some((o) => o.type === 'surviveSeconds' && !o.done)
     if (activeHoldout && homeNest && homeNest.ownerId !== me) {
       const foe = this.factions.find((f) => f.id !== me)
       this._endMatch(foe?.id || 'bot_1', 'Redrock Bastion Fell')
@@ -1311,7 +1316,8 @@ export class GameEngine {
       let progressText = ''
       switch (obj.type) {
         case 'trainUnit': {
-          const cur = st.unitsTrained[obj.unitType] || 0
+          const aliveOfType = this.units.filter((u) => u.factionId === me && u.type === obj.unitType).length
+          const cur = Math.max(st.unitsTrained[obj.unitType] || 0, aliveOfType)
           done = cur >= obj.target
           progressText = `${Math.min(cur, obj.target)}/${obj.target}`
           break

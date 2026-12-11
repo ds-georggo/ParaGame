@@ -1094,9 +1094,11 @@ export function GameView({
         )}
         {hud && isCampaign && hud.scenario && (
           <aside className="victory-panel mission-panel" aria-label="Mission objectives">
-            <div className="vp-title">
-              STAGE {hud.scenario.stage} · {hud.scenario.title.toUpperCase()}
-            </div>
+            <header className="mission-head">
+              <span className="mission-stage-tag">STAGE {hud.scenario.stage}</span>
+              <span className="vp-title">{hud.scenario.title}</span>
+              <span className="mission-nests-pill">{me?.campsOwned ?? 0}/{hud.totalCamps || 10} Nests</span>
+            </header>
             {hud.scenario.nextWave && (
               <button
                 type="button"
@@ -1107,27 +1109,28 @@ export function GameView({
                   cameraRef.current.y = hud.scenario.nextWave.y
                 }}
               >
-                ⚔ Next wave in <strong>{formatTime(hud.scenario.nextWave.remaining)}</strong>
+                ⚔ Incoming wave in <strong>{formatTime(hud.scenario.nextWave.remaining)}</strong>
               </button>
             )}
             <ul className="mission-obj-list">
               {hud.scenario.objectives.map((o) => (
                 <li key={o.id} className={o.done ? 'done' : ''}>
-                  <span className="obj-check" aria-hidden="true">{o.done ? '✓' : '○'}</span>
+                  <span className="obj-check" aria-hidden="true">{o.done ? '✓' : '▸'}</span>
                   <span className="obj-label">{o.label}</span>
                   {o.progressText && <span className="obj-prog">{o.progressText}</span>}
                 </li>
               ))}
             </ul>
             {hud.scenario.bonusObjective && (
-              <div className={`mission-bonus ${hud.scenario.bonusObjective.done ? 'done' : 'failed'}`}>
-                <span>★ {hud.scenario.bonusObjective.label}</span>
+              <div className={`mission-bonus ${hud.scenario.bonusObjective.done ? 'done' : 'active'}`}>
+                <span className="bonus-star" aria-hidden="true">★</span>
+                <span className="bonus-text">{hud.scenario.bonusObjective.label.replace(/^Bonus:\s*/i, '')}</span>
                 <strong>{hud.scenario.bonusObjective.progressText}</strong>
               </div>
             )}
             <div className="mission-par-row">
-              <span>Par Time: {formatTime(hud.scenario.parTime)}</span>
-              <span>Nests: {me?.campsOwned ?? 0}/{hud.totalCamps || 10}</span>
+              <span>★★★ Par Time {formatTime(hud.scenario.parTime)}</span>
+              <span>{hud.scenario.difficulty === 'hard' ? 'Hard AI' : 'Standard'}</span>
             </div>
           </aside>
         )}

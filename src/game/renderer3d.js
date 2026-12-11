@@ -255,6 +255,85 @@ function makeBlobShadowTexture() {
   return new THREE.CanvasTexture(c)
 }
 
+function pondSeedFor(p) {
+  return Math.round(p.x * 13 + p.y * 7 + p.rx * 3)
+}
+
+function pondRadiusFactor(angle, pSeed) {
+  const p1 = (pSeed % 628) / 100
+  const p2 = ((pSeed * 17) % 628) / 100
+  const p3 = ((pSeed * 31) % 628) / 100
+  const p4 = ((pSeed * 47) % 628) / 100
+  return (
+    0.95 +
+    0.13 * Math.sin(angle * 2 + p1) +
+    0.085 * Math.cos(angle * 3 + p2) +
+    0.05 * Math.sin(angle * 5 + p3) +
+    0.025 * Math.cos(angle * 7 + p4)
+  )
+}
+
+function createOrganicPondGeometry(rx, ry, pSeed, scale = 1, segments = 64) {
+  const shape = new THREE.Shape()
+  for (let i = 0; i <= segments; i++) {
+    const a = (i / segments) * Math.PI * 2
+    const f = pondRadiusFactor(a, pSeed) * scale
+    const x = Math.cos(a) * rx * f
+    const y = Math.sin(a) * ry * f
+    if (i === 0) shape.moveTo(x, y)
+    else shape.lineTo(x, y)
+  }
+  const geo = new THREE.ShapeGeometry(shape, 1)
+  geo.rotateX(-Math.PI / 2)
+  // Normalize UVs in world-scale so water shimmer ripples stay crisp on every pond size
+  const pos = geo.attributes.position
+  const uv = geo.attributes.uv
+  for (let i = 0; i < pos.count; i++) {
+    uv.setXY(i, pos.getX(i) / 150, pos.getZ(i) / 150)
+  }
+  uv.needsUpdate = true
+  return geo
+}
+
+function createWaterRippleTexture(isLava = false) {
+  const c = document.createElement('canvas')
+  c.width = 256
+  c.height = 256
+  const ctx = c.getContext('2d')
+  ctx.fillStyle = isLava ? '#b85020' : '#d6f2ee'
+  ctx.fillRect(0, 0, 256, 256)
+  const rand = mulberry32(isLava ? 777 : 314)
+  for (let i = 0; i < 65; i++) {
+    const x = rand() * 256
+    const y = rand() * 256
+    const rx = 14 + rand() * 34
+    const ry = 5 + rand() * 14
+    const g = ctx.createRadialGradient(x, y, 1, x, y, rx)
+    if (isLava) {
+      g.addColorStop(0, 'rgba(255, 224, 130, 0.55)')
+      g.addColorStop(0.5, 'rgba(235, 110, 38, 0.25)')
+      g.addColorStop(1, 'rgba(180, 60, 20, 0)')
+    } else {
+      g.addColorStop(0, 'rgba(255, 255, 255, 0.42)')
+      g.addColorStop(0.55, 'rgba(180, 232, 228, 0.14)')
+      g.addColorStop(1, 'rgba(120, 190, 188, 0)')
+    }
+    ctx.fillStyle = g
+    for (const ox of [0, -256, 256]) {
+      for (const oy of [0, -256, 256]) {
+        ctx.beginPath()
+        ctx.ellipse(x + ox, y + oy, rx, ry, 0.25, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  return tex
+}
+
 // High-resolution painted ground (no baked props; real 3D props are placed on top)
 function createGroundTexture(seed, { biome = null, camps = null, waterPonds = null } = {}) {
   const S = 4096 / W
@@ -292,21 +371,32 @@ function createGroundTexture(seed, { biome = null, camps = null, waterPonds = nu
     ctx.fillRect(x - r, y - r, r * 2, r * 2)
   }
 
-  // Mud banks & sandy shores around ponds
+  // Organic mud banks & sandy shores matching each unique pond silhouette
   const activePonds = waterPonds || WATER_PONDS
   for (const p of activePonds) {
-    ctx.save()
-    ctx.translate(p.x, p.y)
-    ctx.scale(1, p.ry / p.rx)
-    const g = ctx.createRadialGradient(0, 0, p.rx * 0.8, 0, 0, p.rx + 60)
-    g.addColorStop(0, 'rgba(120, 98, 62, 0.95)')
-    g.addColorStop(0.35, 'rgba(176, 156, 108, 0.85)')
-    g.addColorStop(1, 'rgba(176, 156, 108, 0)')
-    ctx.fillStyle = g
-    ctx.beginPath()
-    ctx.arc(0, 0, p.rx + 60, 0, Math.PI * 2)
+    const pSeed = pondSeedFor(p)
+    const tracePond = (pad) => {
+      ctx.beginPath()
+      const segs = 56
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2
+        const f = pondRadiusFactor(a, pSeed)
+        const x = p.x + Math.cos(a) * (p.rx * f + pad)
+        const y = p.y + Math.sin(a) * (p.ry * f + pad)
+        if (i === 0) ctx.moveTo(x, y)
+        else ctx.lineTo(x, y)
+      }
+      ctx.closePath()
+    }
+    ctx.fillStyle = 'rgba(136, 114, 74, 0.42)'
+    tracePond(34)
     ctx.fill()
-    ctx.restore()
+    ctx.fillStyle = 'rgba(176, 154, 106, 0.72)'
+    tracePond(16)
+    ctx.fill()
+    ctx.fillStyle = 'rgba(104, 86, 54, 0.88)'
+    tracePond(5)
+    ctx.fill()
   }
 
   // Organic dirt trails (jittered polyline curves with feathered edges)
@@ -1491,23 +1581,87 @@ function buildWorld(renderer, { camps, resources, seed, biome = null, waterPonds
   hills.receiveShadow = true
   scene.add(hills)
 
-  // Water ponds (tinted to active biome)
-  const waterMat = fowify(new THREE.MeshStandardMaterial({ color: biome?.waterSurface || '#3b8a88', roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.9 }))
-  const deepMat = fowify(new THREE.MeshStandardMaterial({ color: biome?.waterDeep || '#24625f', roughness: 0.1 }))
+  // Organic sculpted lakes with 3-tier depth, animated shimmer ripples, shore rocks & reeds
+  const isLavaBiome = biome?.id === 'caldera'
+  const waterTex = createWaterRippleTexture(isLavaBiome)
+  waterTex.anisotropy = renderer.capabilities.getMaxAnisotropy()
+  disposables.push(waterTex)
+  const shallowMat = fowify(
+    new THREE.MeshStandardMaterial({
+      color: isLavaBiome ? '#69341d' : '#73a89a',
+      roughness: 0.35,
+      metalness: 0.05,
+      transparent: true,
+      opacity: 0.72,
+    }),
+  )
+  const waterMat = fowify(
+    new THREE.MeshStandardMaterial({
+      color: biome?.waterSurface || '#3b8a88',
+      map: waterTex,
+      roughness: isLavaBiome ? 0.35 : 0.08,
+      metalness: isLavaBiome ? 0.05 : 0.14,
+      emissive: isLavaBiome ? new THREE.Color('#8a2b0d') : new THREE.Color('#000000'),
+      emissiveIntensity: isLavaBiome ? 0.45 : 0,
+      transparent: true,
+      opacity: isLavaBiome ? 0.94 : 0.86,
+    }),
+  )
+  const deepMat = fowify(
+    new THREE.MeshStandardMaterial({
+      color: biome?.waterDeep || '#24625f',
+      roughness: 0.18,
+    }),
+  )
+  const shoreRockMat = fowify(ROCK_MAT())
+  const shoreReedMat = fowify(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }))
+  const shoreRockGeos = [boulderGeometry(811), boulderGeometry(827)]
+  const shoreReedGeo = grassTuftGeometry()
   const waterMeshes = []
   for (const p of activePonds) {
-    const deep = new THREE.Mesh(new THREE.CircleGeometry(1, 48), deepMat)
-    deep.rotation.x = -Math.PI / 2
-    deep.scale.set(p.rx * 0.7, p.ry * 0.7, 1)
-    deep.position.set(p.x, 0.3, p.y)
+    const pSeed = pondSeedFor(p)
+    const pRand = mulberry32(pSeed + 19)
+
+    const shallow = new THREE.Mesh(createOrganicPondGeometry(p.rx, p.ry, pSeed, 1.03, 56), shallowMat)
+    shallow.position.set(p.x, 0.25, p.y)
+    shallow.receiveShadow = true
+    scene.add(shallow)
+
+    const deep = new THREE.Mesh(createOrganicPondGeometry(p.rx, p.ry, pSeed + 53, 0.68, 48), deepMat)
+    deep.position.set(p.x + (pRand() - 0.5) * p.rx * 0.14, 0.42, p.y + (pRand() - 0.5) * p.ry * 0.14)
     scene.add(deep)
-    const disc = new THREE.Mesh(new THREE.CircleGeometry(1, 48), waterMat)
-    disc.rotation.x = -Math.PI / 2
-    disc.scale.set(p.rx, p.ry, 1)
-    disc.position.set(p.x, 0.6, p.y)
-    disc.receiveShadow = true
-    scene.add(disc)
-    waterMeshes.push(disc)
+
+    const surface = new THREE.Mesh(createOrganicPondGeometry(p.rx, p.ry, pSeed, 0.98, 60), waterMat)
+    surface.position.set(p.x, 0.62, p.y)
+    surface.receiveShadow = true
+    scene.add(surface)
+    waterMeshes.push(surface)
+
+    // Scatter chiseled shore rocks & tall reeds organically along each lake's unique waterline
+    const propCount = Math.max(7, Math.min(14, Math.round((p.rx + p.ry) / 34)))
+    for (let k = 0; k < propCount; k++) {
+      const a = (k / propCount) * Math.PI * 2 + (pRand() - 0.5) * 0.35
+      const f = pondRadiusFactor(a, pSeed)
+      const rxPos = p.x + Math.cos(a) * (p.rx * f + 6 + pRand() * 14)
+      const rzPos = p.y + Math.sin(a) * (p.ry * f + 6 + pRand() * 14)
+      if (k % 2 === 0) {
+        const rock = new THREE.Mesh(shoreRockGeos[k % 2], shoreRockMat)
+        const s = 4.5 + pRand() * 7.5
+        rock.position.set(rxPos, 0, rzPos)
+        rock.rotation.y = pRand() * Math.PI * 2
+        rock.scale.set(s, s * (0.6 + pRand() * 0.4), s)
+        rock.castShadow = true
+        rock.receiveShadow = true
+        scene.add(rock)
+      } else if (!isLavaBiome) {
+        const reed = new THREE.Mesh(shoreReedGeo, shoreReedMat)
+        const s = 1.6 + pRand() * 1.1
+        reed.position.set(rxPos, 0, rzPos)
+        reed.rotation.y = pRand() * Math.PI * 2
+        reed.scale.set(s, s * 1.55, s)
+        scene.add(reed)
+      }
+    }
   }
 
   // Decorations (instanced trees, cycads, rocks, grass)
@@ -1640,7 +1794,7 @@ function buildWorld(renderer, { camps, resources, seed, biome = null, waterPonds
     resourceEntries.set(res.id, entry)
   }
 
-  return { scene, sun, sky, waterMeshes, campEntries, resourceEntries, disposables }
+  return { scene, sun, sky, waterMeshes, waterTex, campEntries, resourceEntries, disposables }
 }
 
 function disposeScene(scene, renderer, extra = []) {
@@ -1812,8 +1966,11 @@ export class Renderer3D {
     if (fogUpdated && this.fogTex) this.fogTex.needsUpdate = true
     const time = engine.time
 
+    if (this.waterTex) {
+      this.waterTex.offset.set(time * 0.018, time * 0.011)
+    }
     this.waterMeshes.forEach((m, i) => {
-      m.position.y = 0.6 + Math.sin(time * 2 + i) * 0.12
+      m.position.y = 0.62 + Math.sin(time * 2 + i) * 0.1
     })
 
     // Camps
