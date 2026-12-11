@@ -514,6 +514,9 @@ input {
 
 /* ==================== GAME VIEWPORT (STRICT 3-ZONE 100dvh FLEX) ==================== */
 .game-viewport {
+  /* Unified viewport scale unit: 1px at 1600x900, locked to min(vw, dvh) so
+     wide-but-short laptop screens (e.g. 1080p @ 150% DPI) never bloat the HUD */
+  --u: clamp(0.62px, min(0.0625vw, 0.1111dvh), 1.32px);
   position: relative;
   width: 100vw;
   height: 100vh;
@@ -550,31 +553,31 @@ input {
   cursor: crosshair;
 }
 
-/* ZONE 1: FLUID VIEWPORT-SCALED TOP BAR (dark stone & wood) */
+/* ZONE 1: UNIFIED VIEWPORT-SCALED TOP BAR (dark stone & wood) */
 .top-bar {
   position: relative;
   flex-shrink: 0;
-  height: clamp(34px, 4.4dvh, 48px);
-  padding: 0 clamp(6px, 0.9vw, 16px);
+  height: clamp(28px, calc(34 * var(--u)), 44px);
+  padding: 0 clamp(6px, calc(12 * var(--u)), 18px);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: clamp(6px, 0.8vw, 14px);
+  gap: clamp(4px, calc(10 * var(--u)), 14px);
   background: linear-gradient(180deg, #5a4a38 0%, var(--stone) 55%, var(--stone-dark) 100%);
   border-bottom: 2px solid #1f1a14;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
   color: #f3e6c4;
-  font-size: clamp(11px, 0.85vw, 15px);
+  font-size: clamp(10px, calc(12.5 * var(--u)), 15px);
   z-index: 10;
 }
 
 .idle-worker-btn {
-  padding: clamp(2px, 0.3dvh, 4px) clamp(6px, 0.7vw, 11px);
+  padding: clamp(1.5px, calc(2.5 * var(--u)), 4px) clamp(5px, calc(8 * var(--u)), 11px);
   border-radius: 4px;
   border: 2px solid var(--gold);
   background: linear-gradient(180deg, #b87a1c, #7d4e0b);
   color: #fff9e6;
-  font-size: clamp(10.5px, 0.78vw, 13px);
+  font-size: clamp(9.5px, calc(11.5 * var(--u)), 13.5px);
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
@@ -587,23 +590,23 @@ input {
 .top-right-info {
   display: flex;
   align-items: center;
-  gap: clamp(4px, 0.55vw, 10px);
+  gap: clamp(3px, calc(6 * var(--u)), 10px);
   min-width: 0;
 }
 .res-chip {
   display: flex;
   align-items: center;
-  gap: clamp(4px, 0.4vw, 7px);
-  padding: clamp(2px, 0.28dvh, 4px) clamp(6px, 0.65vw, 11px);
+  gap: clamp(3px, calc(5 * var(--u)), 7px);
+  padding: clamp(1px, calc(2.5 * var(--u)), 4px) clamp(5px, calc(8 * var(--u)), 11px);
   border-radius: 4px;
   background: rgba(20, 14, 8, 0.55);
   border: 1px solid #1f1a14;
-  font-size: clamp(11.5px, 0.9vw, 15px);
+  font-size: clamp(10px, calc(12.5 * var(--u)), 15px);
   white-space: nowrap;
 }
 .res-chip em {
   font-style: normal;
-  font-size: clamp(9.5px, 0.72vw, 12px);
+  font-size: clamp(8.5px, calc(10.5 * var(--u)), 12.5px);
   color: #e9c46a;
 }
 .res-chip.capped {
@@ -611,8 +614,8 @@ input {
   color: #ffb3b3;
 }
 .res-ico {
-  width: clamp(12px, 0.95vw, 16px);
-  height: clamp(12px, 0.95vw, 16px);
+  width: clamp(10px, calc(13 * var(--u)), 16px);
+  height: clamp(10px, calc(13 * var(--u)), 16px);
   flex-shrink: 0;
   display: inline-block;
   border: 1px solid #1a1209;
@@ -641,35 +644,35 @@ input {
 }
 .epoch-name {
   font-weight: 700;
-  font-size: clamp(11px, 0.88vw, 15px);
+  font-size: clamp(10px, calc(12.5 * var(--u)), 15px);
   color: var(--gold);
   letter-spacing: 0.04em;
   white-space: nowrap;
 }
 .match-timer {
   font-family: ui-monospace, Consolas, monospace;
-  font-size: clamp(12px, 0.92vw, 16px);
+  font-size: clamp(10.5px, calc(13 * var(--u)), 16px);
   white-space: nowrap;
 }
 .dom-chip,
 .room-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: clamp(2px, 0.28dvh, 4px) clamp(6px, 0.6vw, 10px);
+  gap: 4px;
+  padding: clamp(1px, calc(2.5 * var(--u)), 4px) clamp(5px, calc(7.5 * var(--u)), 10px);
   border-radius: 4px;
   background: rgba(20, 14, 8, 0.55);
   border: 1px solid #1f1a14;
-  font-size: clamp(10.5px, 0.78vw, 13px);
+  font-size: clamp(9.5px, calc(11.5 * var(--u)), 13.5px);
   white-space: nowrap;
 }
 .wood-btn {
-  padding: clamp(3px, 0.35dvh, 5px) clamp(7px, 0.7vw, 12px);
+  padding: clamp(2px, calc(3 * var(--u)), 5px) clamp(5px, calc(8.5 * var(--u)), 12px);
   border-radius: 4px;
   border: 2px solid #1f1a14;
   background: linear-gradient(180deg, var(--wood-light), var(--wood));
   color: #fbeccb;
-  font-size: clamp(10.5px, 0.78vw, 13px);
+  font-size: clamp(9.5px, calc(11.5 * var(--u)), 13.5px);
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
@@ -681,26 +684,26 @@ input {
   background: #8c2b2b;
 }
 
-/* TOP-RIGHT PARCHMENT PANEL (scales proportionally to viewport) */
+/* TOP-RIGHT PARCHMENT PANEL (unified scale) */
 .victory-panel {
   position: absolute;
-  top: clamp(6px, 0.9dvh, 14px);
-  right: clamp(6px, 0.8vw, 14px);
-  width: clamp(204px, 16.5vw, 290px);
-  max-width: calc(100% - 16px);
-  padding: clamp(7px, 0.75dvh, 12px) clamp(8px, 0.85vw, 14px);
+  top: clamp(5px, calc(8 * var(--u)), 13px);
+  right: clamp(5px, calc(8 * var(--u)), 13px);
+  width: clamp(172px, calc(224 * var(--u)), 280px);
+  max-width: calc(100% - 14px);
+  padding: clamp(5px, calc(8 * var(--u)), 11px) clamp(6px, calc(10 * var(--u)), 13px);
   background: var(--parch);
   border: 2px solid var(--wood);
   border-radius: 6px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 0 24px rgba(138, 106, 58, 0.3);
   z-index: 9;
 }
-.practice-guide { max-height: calc(100% - 16px); overflow: auto; font: clamp(11.5px, 0.82vw, 13.5px)/1.35 "Segoe UI", system-ui, sans-serif; }
-.practice-progress { color: #70452c; font-size: clamp(9.5px, 0.68vw, 11px); }
-.practice-guide h2 { font: bold clamp(15px, 1.15vw, 19px)/1.15 Georgia, serif; margin: 5px 0; }
-.practice-guide p { margin: 5px 0 8px; }
-.practice-guide .primary-btn { width: 100%; padding: 5px; font-size: clamp(11px, 0.78vw, 13px); }
-.practice-guide .landing-back { margin-top: 5px; font-size: 11px; }
+.practice-guide { max-height: calc(100% - 14px); overflow: auto; font: clamp(10px, calc(12 * var(--u)), 13.5px)/1.35 "Segoe UI", system-ui, sans-serif; }
+.practice-progress { color: #70452c; font-size: clamp(8.5px, calc(10 * var(--u)), 11px); }
+.practice-guide h2 { font: bold clamp(13px, calc(16 * var(--u)), 19px)/1.15 Georgia, serif; margin: 4px 0; }
+.practice-guide p { margin: 4px 0 7px; }
+.practice-guide .primary-btn { width: 100%; padding: 4px; font-size: clamp(10px, calc(11.5 * var(--u)), 13px); }
+.practice-guide .landing-back { margin-top: 4px; font-size: clamp(9.5px, calc(10.5 * var(--u)), 11.5px); }
 .game-viewport[data-lesson="0"] .idle-worker-btn,
 .game-viewport[data-lesson="2"] [data-command="raptor"],
 .game-viewport[data-lesson="3"] .select-all-btn {
@@ -708,28 +711,28 @@ input {
   outline-offset: 1px;
 }
 .vp-title {
-  font-size: clamp(10px, 0.75vw, 12.5px);
+  font-size: clamp(8.5px, calc(10.5 * var(--u)), 12.5px);
   font-weight: 700;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.08em;
   color: var(--wood);
   text-align: center;
   border-bottom: 1px solid var(--parch-edge);
-  padding-bottom: 3px;
-  margin-bottom: 4px;
+  padding-bottom: 2px;
+  margin-bottom: 3px;
 }
 .vp-sub {
-  font-size: clamp(9.5px, 0.68vw, 11.5px);
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
   font-style: italic;
   color: var(--ink-soft);
-  margin-bottom: 5px;
+  margin-bottom: 4px;
 }
 .vp-bar {
   position: relative;
-  height: clamp(8px, 0.95dvh, 12px);
+  height: clamp(6px, calc(9 * var(--u)), 11px);
   display: flex;
   background: rgba(60, 40, 20, 0.25);
   border: 1px solid var(--ink);
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 .vp-seg {
   height: 100%;
@@ -744,17 +747,17 @@ input {
 .vp-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: clamp(10.5px, 0.76vw, 13px);
-  padding: 1.5px 0;
+  gap: 4px;
+  font-size: clamp(9.5px, calc(11 * var(--u)), 13px);
+  padding: 1px 0;
 }
 .vp-row.is-me {
   font-weight: 700;
   background: rgba(224, 176, 74, 0.3);
 }
 .vp-dot {
-  width: clamp(8px, 0.65vw, 11px);
-  height: clamp(8px, 0.65vw, 11px);
+  width: clamp(7px, calc(9 * var(--u)), 11px);
+  height: clamp(7px, calc(9 * var(--u)), 11px);
   border: 1px solid var(--ink);
   border-radius: 50%;
   flex-shrink: 0;
@@ -768,7 +771,7 @@ input {
 }
 .vp-camps {
   color: var(--ink-soft);
-  font-size: clamp(9.5px, 0.68vw, 11.5px);
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
   white-space: nowrap;
 }
 
@@ -831,7 +834,7 @@ input {
   pointer-events: none;
 }
 
-/* ZONE 3: PROPORTIONAL VIEWPORT-SCALED BOTTOM COMMAND HUD (ZERO CLIPPING) */
+/* ZONE 3: UNIFIED VIEWPORT-SCALED BOTTOM COMMAND HUD */
 .bottom-hud {
   --basalt: #242722;
   --bone: #f5e9cf;
@@ -841,14 +844,14 @@ input {
   --hud-face: "Segoe UI", system-ui, sans-serif;
   position: relative;
   flex-shrink: 0;
-  height: clamp(142px, 19.5dvh, 218px);
-  padding: clamp(5px, 0.75dvh, 10px) clamp(6px, 0.8vw, 12px) clamp(6px, 0.9dvh, 11px);
+  height: clamp(114px, calc(154 * var(--u)), 204px);
+  padding: clamp(4px, calc(6.5 * var(--u)), 9px) clamp(6px, calc(10 * var(--u)), 14px) clamp(5px, calc(7.5 * var(--u)), 10px);
   display: grid;
-  grid-template-columns: clamp(152px, 21dvh, 256px) minmax(0, 1fr) clamp(296px, 34vw, 500px);
+  grid-template-columns: clamp(132px, calc(178 * var(--u)), 240px) minmax(0, 1fr) clamp(300px, calc(420 * var(--u)), 540px);
   grid-template-rows: minmax(0, 1fr);
-  gap: clamp(6px, 0.65vw, 12px);
+  gap: clamp(5px, calc(8 * var(--u)), 12px);
   color: var(--bone);
-  font: clamp(11px, 0.82vw, 14px)/1.3 var(--hud-face);
+  font: clamp(10px, calc(12 * var(--u)), 14px)/1.28 var(--hud-face);
   font-variant-numeric: tabular-nums;
   background: repeating-linear-gradient(117deg, transparent 0 13px, #ffffff06 14px, transparent 15px 26px), #20231f;
   border-block: 2px solid #85704e;
@@ -859,41 +862,41 @@ input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
-  min-height: clamp(17px, 2dvh, 22px);
+  min-height: clamp(14px, calc(18 * var(--u)), 22px);
 }
 .hud-heading h2 {
   margin: 0;
-  font: 700 clamp(9.5px, 0.7vw, 12px)/1.2 var(--hud-face);
-  letter-spacing: .11em;
+  font: 700 clamp(8.5px, calc(10.5 * var(--u)), 12px)/1.15 var(--hud-face);
+  letter-spacing: .1em;
   text-transform: uppercase;
   white-space: nowrap;
 }
 .hud-heading h2::before {
   content: '';
   display: inline-block;
-  width: 11px;
-  height: 8px;
-  margin-right: 6px;
+  width: clamp(8px, calc(10 * var(--u)), 11px);
+  height: clamp(6px, calc(7.5 * var(--u)), 8px);
+  margin-right: 5px;
   background: repeating-linear-gradient(115deg, transparent 0 2px, currentColor 2px 4px, transparent 4px 5px);
 }
 .hud-heading > span {
-  font-size: clamp(9.5px, 0.7vw, 12px);
+  font-size: clamp(8.5px, calc(10.5 * var(--u)), 12px);
   font-weight: 600;
   white-space: nowrap;
 }
 .minimap-frame, .cmd-panel, .inspector {
   min-width: 0;
   min-height: 0;
-  padding: clamp(4px, 0.55dvh, 8px) clamp(6px, 0.65vw, 10px);
+  padding: clamp(3px, calc(5 * var(--u)), 8px) clamp(5px, calc(8 * var(--u)), 11px);
   border: 1px solid var(--etched-edge);
   border-radius: 6px 2px;
 }
 .minimap-frame, .cmd-panel {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
-  gap: clamp(3px, 0.45dvh, 6px);
+  gap: clamp(2px, calc(4 * var(--u)), 6px);
   background: linear-gradient(120deg, #363930, var(--basalt));
 }
 .minimap-frame .hud-heading, .cmd-panel .hud-heading {
@@ -927,8 +930,8 @@ input {
 .inspector {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: clamp(2px, 0.35dvh, 5px);
-  padding-inline: clamp(8px, 1.1vw, 18px);
+  gap: clamp(2px, calc(3 * var(--u)), 5px);
+  padding-inline: clamp(7px, calc(12 * var(--u)), 18px);
   color: #332b21;
   background:
     radial-gradient(ellipse at 2% 110%, #ad795749, transparent 48%),
@@ -940,14 +943,18 @@ input {
   color: #684128;
   border-bottom: 1px solid #aa987b;
 }
+.inspector .model-switch button {
+  padding: clamp(1px, calc(2 * var(--u)), 3px) clamp(4px, calc(6 * var(--u)), 8px);
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
+}
 .insp-main {
   display: flex;
   min-height: 0;
-  gap: clamp(8px, 0.9vw, 16px);
+  gap: clamp(6px, calc(11 * var(--u)), 16px);
   align-items: center;
 }
 .insp-portrait {
-  height: clamp(46px, 8.2dvh, 84px);
+  height: clamp(38px, calc(62 * var(--u)), 82px);
   width: auto;
   aspect-ratio: 1;
   display: grid;
@@ -967,19 +974,19 @@ input {
   scrollbar-width: thin;
 }
 .insp-name {
-  font: bold clamp(14px, min(1.4vw, 2.2dvh), 23px)/1.12 Georgia, serif;
+  font: bold clamp(12.5px, calc(17 * var(--u)), 22px)/1.12 Georgia, serif;
   color: #342b21;
 }
 .inspector .role-pill {
-  margin: 2px 0;
-  font: 600 clamp(9.5px, 0.68vw, 11.5px)/1.35 var(--hud-face);
+  margin: 1px 0;
+  font: 600 clamp(8.5px, calc(10 * var(--u)), 11.5px)/1.3 var(--hud-face);
   background: #f8eed8;
   border-color: #af9a78;
 }
 .insp-hp {
-  height: clamp(4px, 0.55dvh, 6px);
-  max-width: clamp(180px, 22vw, 320px);
-  margin: clamp(3px, 0.45dvh, 6px) 0 3px;
+  height: clamp(3.5px, calc(5 * var(--u)), 6px);
+  max-width: clamp(140px, calc(220 * var(--u)), 300px);
+  margin: clamp(2px, calc(4 * var(--u)), 6px) 0 2px;
   background: #b8a78c;
 }
 .insp-hp > div {
@@ -987,57 +994,57 @@ input {
   background: #416249;
 }
 .insp-stats {
-  font-size: clamp(10.5px, 0.78vw, 13px);
+  font-size: clamp(9.5px, calc(11.5 * var(--u)), 13px);
   font-weight: 650;
 }
 .insp-role {
-  margin-top: 2px;
-  font-size: clamp(10.5px, 0.76vw, 12.5px);
+  margin-top: 1px;
+  font-size: clamp(9.5px, calc(11 * var(--u)), 12.5px);
   color: #514334;
 }
 .insp-group {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 4px;
+  gap: 4px;
+  margin-top: 3px;
 }
 .group-chip {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 7px 2px 4px;
+  gap: 3px;
+  padding: 1px 6px 1px 3px;
   background: var(--parch-dark);
   border: 1px solid var(--parch-edge);
   border-radius: 4px;
-  font-size: clamp(10.5px, 0.75vw, 12.5px);
+  font-size: clamp(9.5px, calc(11 * var(--u)), 12.5px);
   font-weight: 700;
 }
 .queue-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: clamp(20px, 2.5dvh, 28px);
-  padding-top: 2px;
+  gap: 5px;
+  min-height: clamp(16px, calc(21 * var(--u)), 26px);
+  padding-top: 1px;
   white-space: nowrap;
   overflow-x: auto;
   scrollbar-width: thin;
   border-top: 1px solid #aa987b;
 }
 .queue-label {
-  font-size: clamp(9.5px, 0.68vw, 11.5px);
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
   font-weight: 700;
   color: var(--ink-soft);
   text-transform: uppercase;
 }
 .queue-empty {
-  font-size: clamp(9.5px, 0.68vw, 11.5px);
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
   font-style: italic;
   color: var(--ink-soft);
 }
 .queue-icon {
   position: relative;
-  flex: 0 0 clamp(20px, 2.2dvh, 26px);
-  height: clamp(18px, 2dvh, 24px);
+  flex: 0 0 clamp(17px, calc(21 * var(--u)), 26px);
+  height: clamp(15px, calc(19 * var(--u)), 24px);
   display: grid;
   place-items: center;
   background: #faf0dc;
@@ -1053,7 +1060,7 @@ input {
 }
 .group-hint {
   margin-left: auto;
-  font-size: clamp(9px, 0.64vw, 11px);
+  font-size: clamp(8px, calc(9.5 * var(--u)), 11px);
   color: var(--ink-soft);
 }
 
@@ -1158,7 +1165,7 @@ input {
   cursor: pointer;
   transition: background-color .12s, border-color .12s, box-shadow .12s;
 }
-.cmd-btn > svg { width: auto; height: clamp(15px, 2.3dvh, 27px); max-width: 70%; flex: 0 1 auto; min-height: 0; }
+.cmd-btn > svg { width: auto; height: clamp(13px, calc(21 * var(--u)), 28px); max-width: 70%; flex: 0 1 auto; min-height: 0; }
 .cmd-btn.build {
   background: #dbb18b;
   border-color: #c59c70;
@@ -1168,7 +1175,7 @@ input {
   background: #42483c;
   border-color: #727965;
 }
-.cmd-btn.order > svg { height: clamp(13px, 1.95dvh, 22px); }
+.cmd-btn.order > svg { height: clamp(11px, calc(17 * var(--u)), 22px); }
 .cmd-btn[aria-disabled="true"] {
   color: #e4dccb;
   background: #454640;
@@ -1206,7 +1213,7 @@ input {
   box-shadow: inset 0 0 0 2px #533920;
 }
 .cmd-label {
-  font-size: clamp(9.5px, 0.76vw, 12.5px);
+  font-size: clamp(8.5px, calc(10.5 * var(--u)), 12.5px);
   font-weight: 700;
   line-height: 1.05;
 }
@@ -1218,20 +1225,20 @@ input {
   top: 2px;
   right: 2px;
   padding: 1px 3px;
-  font-size: clamp(8.5px, 0.62vw, 10.5px);
+  font-size: clamp(7.5px, calc(9 * var(--u)), 10.5px);
   border-color: #827159;
 }
 .select-all-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: clamp(18px, 2.2dvh, 24px);
-  padding: 1px clamp(5px, 0.5vw, 8px);
+  gap: 4px;
+  min-height: clamp(15px, calc(19 * var(--u)), 24px);
+  padding: 1px clamp(4px, calc(6 * var(--u)), 8px);
   border: 1px solid #8a8070;
   border-radius: 3px 1px;
   background: #373b33;
   color: var(--bone);
-  font: 600 clamp(9.5px, 0.72vw, 12px)/1.1 var(--hud-face);
+  font: 600 clamp(8.5px, calc(10.5 * var(--u)), 12px)/1.1 var(--hud-face);
   white-space: nowrap;
   cursor: pointer;
 }
