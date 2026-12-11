@@ -113,11 +113,12 @@ input {
 .landing-hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
-  gap: clamp(20px, 4vw, 65px);
+  grid-template-areas: "menu exhibit" "tools exhibit";
+  gap: 8px clamp(20px, 4vw, 65px);
   align-items: center;
   padding-block: clamp(18px, 4.5vh, 58px);
 }
-.landing-copy { max-width: 36em; }
+.landing-copy { grid-area: menu; max-width: 36em; align-self: end; }
 .landing-kicker { margin: 0 0 12px; }
 .landing-copy h1 {
   margin: 0;
@@ -156,10 +157,32 @@ input {
 }
 .landing-actions button:hover, .valley-exhibit button:hover { border-color: #ffda98; }
 .landing-actions small { display: block; margin-top: 1px; color: #dbcfb6; font-size: 12px; font-weight: 400; }
+.lobby-scene-tools {
+  grid-area: tools;
+  align-self: start;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.lobby-scene-tools button {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 34px; padding: 4px 5px;
+  border: 0; border-radius: 3px; background: transparent;
+  color: #eddfc7; cursor: pointer; font: 600 13px/1.3 "Segoe UI", system-ui, sans-serif;
+}
+.lobby-scene-tools svg {
+  width: 16px; height: 16px; flex: none; fill: none; stroke: #eabe85;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.lobby-scene-tools button:hover, .lobby-scene-tools button[aria-expanded="true"] {
+  color: #ffe5b6; background-color: #394236;
+}
+.lobby-scene-tools [role="status"] { flex-basis: 100%; color: #efc694; font-size: 12px; }
 .valley-exhibit {
+  grid-area: exhibit;
   position: relative;
   width: 100%; aspect-ratio: 1.45; margin: 0;
-  display: flex; align-items: flex-end; justify-content: flex-end;
 }
 .valley-backdrop {
   position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden;
@@ -180,11 +203,6 @@ input {
   .valley-kites { animation: none; }
   .valley-live { transition: none; }
 }
-.valley-exhibit figcaption {
-  display: flex; justify-content: space-between; border: 1px solid #a68b63; border-radius: 3px;
-  align-items: center; gap: 6px; padding: 7px 10px; background: #24352ef5;
-  color: #f4e7ca; font: italic 13px Georgia, serif;
-}
 .valley-exhibit button {
   background: transparent; color: #f1d0a1; border: 1px solid #aa9d79; border-radius: 3px;
   padding: 3px 8px; font-size: 12px;
@@ -203,8 +221,11 @@ input {
 .specimen-study .valley-backdrop { position: relative; z-index: 0; }
 .specimen-study .valley-backdrop::after { display: none; }
 .specimen-study .valley-live.ready { background: linear-gradient(160deg, #f8eccb, #d8c6a5); }
-.specimen-study figcaption { flex-wrap: wrap; border: 0; }
-.valley-exhibit figcaption { max-width: 100%; flex-wrap: wrap; }
+.specimen-study figcaption {
+  display: grid; gap: 5px; padding: 7px 10px;
+  border-top: 1px solid #776f55; background: #24352e;
+  color: #f4e7ca; font: italic 13px Georgia, serif;
+}
 .specimen-options {
   flex-basis: 100%;
   display: flex;
@@ -243,7 +264,8 @@ input {
   background: #262e25; color: #f4dfb8; font: italic 22px Georgia, serif;
 }
 @media (max-width: 720px) {
-  .landing-hero { grid-template-columns: 1fr; gap: 16px; }
+  .landing-hero { grid-template-columns: 1fr; grid-template-areas: "menu" "tools" "exhibit"; gap: 8px; }
+  .lobby-scene-tools button { min-height: 44px; }
   .landing-copy { max-width: none; }
   .valley-exhibit { max-height: 180px; aspect-ratio: 3; border-top-left-radius: 32px; }
   .valley-backdrop::after {

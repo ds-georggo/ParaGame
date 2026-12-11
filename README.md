@@ -20,7 +20,7 @@ The menu paints over an illustrated valley immediately. The animated herd loads 
 
 ### Dinosaur field study
 
-Open **Dinosaur study**, choose a species, then compare its original and sculpted models with the same camera and light. The motion selector previews each species' three clips:
+The scenery controls sit below the lobby's play buttons, outside the herd view. Open **Dinosaur study**, choose a species, then compare its original and sculpted models with the same camera and light. The motion selector previews each species' three clips:
 
 | Species | Field model | Motions |
 | --- | --- | --- |

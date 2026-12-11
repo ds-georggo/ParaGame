@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ModelSwitch } from './ModelSwitch'
 import { UNIT_LIST } from '../game/constants'
 import { SPECIMENS } from '../game/specimens'
 
 export function ValleyExhibit({ modelLooks, onModelLook }) {
+  const exhibitId = useId()
   const canvas = useRef(null)
   const scene = useRef(null)
   const [live, setLive] = useState(() => sessionStorage.getItem('paragame_scenery') !== 'paused' &&
@@ -76,7 +77,29 @@ export function ValleyExhibit({ modelLooks, onModelLook }) {
   }, [live, visible, study])
 
   return (
-    <figure className={`valley-exhibit${study ? ' specimen-study' : ''}`}>
+    <>
+      <div className="lobby-scene-tools" role="group" aria-label="Valley options">
+        <button type="button" aria-expanded={study} aria-controls={exhibitId}
+          onClick={() => { setError(''); setStudy(!study) }}>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M10 5C8 3.5 5 3.5 2 4v11c3-.5 6-.5 8 1 2-1.5 5-1.5 8-1V4c-3-.5-6-.5-8 1Zm0 0v11" />
+          </svg>
+          {study ? 'Back to valley' : 'Dinosaur study'}
+        </button>
+        <button type="button" onClick={() => {
+          setError('')
+          sessionStorage.setItem('paragame_scenery', live ? 'paused' : 'live')
+          setLive(!live)
+        }}>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d={live ? 'M7 4v12m6-12v12' : 'm6 4 9 6-9 6Z'} />
+          </svg>
+          {live ? 'Pause scenery' : 'Animate scenery'}
+        </button>
+        {error && <span role="status">{error}</span>}
+      </div>
+      <figure id={exhibitId} className={`valley-exhibit${study ? ' specimen-study' : ''}`}
+        aria-label={study ? undefined : 'Nesting grounds'}>
       <div className={`valley-backdrop ${live && visible ? 'moving' : ''}`} aria-hidden="true">
       <svg className="valley-cover" viewBox="0 0 480 320" preserveAspectRatio="xMidYMid slice" role="img" aria-label="An ochre sun rising over the nesting valley">
         <defs>
@@ -100,19 +123,9 @@ export function ValleyExhibit({ modelLooks, onModelLook }) {
       </svg>
       <canvas ref={canvas} className={`valley-live ${ready ? 'ready' : ''}`} aria-hidden="true" />
       </div>
-      <figcaption>
-        <span>{error || (study ? `Field specimen · ${SPECIMENS[species].plate}` : 'Plate I · Nesting grounds')}</span>
-        <button type="button" aria-pressed={study} onClick={() => { setError(''); setStudy(!study) }}>
-          {study ? 'Back to valley' : 'Dinosaur study'}
-        </button>
-        <button type="button" aria-pressed={live} onClick={() => {
-          setError('')
-          sessionStorage.setItem('paragame_scenery', live ? 'paused' : 'live')
-          setLive(!live)
-        }}>
-          {live ? 'Pause scenery' : 'Animate scenery'}
-        </button>
-        {study && (
+      {study && (
+        <figcaption>
+          <span>Field specimen · {SPECIMENS[species].plate}</span>
           <div className="specimen-options">
             <label>Species <select value={species} onChange={(e) => setSpecies(e.target.value)}>
               {UNIT_LIST.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
@@ -122,8 +135,9 @@ export function ValleyExhibit({ modelLooks, onModelLook }) {
               {['rest','move','act'].map((value,i) => <option key={value} value={value}>{SPECIMENS[species].clips[i]}</option>)}
             </select></label>
           </div>
-        )}
-      </figcaption>
-    </figure>
+        </figcaption>
+      )}
+      </figure>
+    </>
   )
 }
