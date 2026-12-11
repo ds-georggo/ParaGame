@@ -164,7 +164,7 @@ export function buildMissionResources(camps, ponds = [], extraClusters = []) {
     const cx = Math.max(85, Math.min(WORLD_WIDTH - 85, Math.round(x)))
     const cy = Math.max(85, Math.min(WORLD_HEIGHT - 85, Math.round(y)))
     if (nearWater(cx, cy)) return
-    nodes.push({ id: `res_${id++}`, type, x: cx, y: cy, amount, maxAmount: amount })
+    nodes.push({ id: `res_${id++}`, type, x: cx, y: cy, amount, maxAmount: amount, radius: type === 'wood' ? 24 : 22 })
   }
 
   for (const camp of camps) {
@@ -199,10 +199,11 @@ export const CAMPAIGN_MISSIONS = [
     allowedUnits: ['forager', 'raptor'],
     allowedBuildings: [],
     briefing: {
+      epigraph: '“First tracks in the morning mud — before the valley knew a master.”',
       story:
-        'A young clan wakes in the sunlit river valley. Wild packs roam the bordering thickets, and a rival tribe has already claimed the northern ridge.',
+        'Your fledgling clan awakens along the emerald riverbend. Feral raptors prowl the wild thickets, while the Fernback Tribe already claims the northern ridge.',
       tactic:
-        'Send idle Foragers [.] to gather Food and Wood, hatch Velociraptors [E] at your Great Nest, and expand into nearby wild Nests.',
+        'Put idle Foragers [.] on Food & Wood, hatch Velociraptors [E] at your Great Nest, and seize nearby wild Nests.',
     },
     factions: [
       { id: 'p0', name: 'Your Clan', color: '#2563eb', isBot: false },
@@ -283,10 +284,11 @@ export const CAMPAIGN_MISSIONS = [
     allowedUnits: ['forager', 'raptor', 'triceratops'],
     allowedBuildings: ['enclosure'],
     briefing: {
+      epigraph: '“Speed wins the skirmish; armor breaks the canyon.”',
       story:
-        'Beyond the green valley lies Amber Canyon, held by the fast-striking Talon Clan. Light Raptors alone will crumble against their canyon ambushes.',
+        'Beyond the meadow rise the sun-baked cliffs of Amber Canyon, ruled by the ruthless Talon Clan. Unshielded raiders shatter against their relentless ambushes.',
       tactic:
-        'Build a Herbivore Enclosure [Z] to unlock armored Triceratops [R]. Their shield aura reduces damage taken by nearby Raptors by 25%.',
+        'Construct a Herbivore Enclosure [Z] and hatch armored Triceratops [R] — their shield aura cuts incoming damage on nearby Raptors by 25%.',
     },
     factions: [
       { id: 'p0', name: 'Your Clan', color: '#2563eb', isBot: false },
@@ -374,10 +376,11 @@ export const CAMPAIGN_MISSIONS = [
     allowedUnits: ['forager', 'raptor', 'triceratops', 'pteranodon'],
     allowedBuildings: ['enclosure', 'roost'],
     briefing: {
+      epigraph: '“Where the marsh swallows footsteps, the sky lies open.”',
       story:
-        'Deep lagoons carve the eastern basin into narrow marshland bridges. Ground herds must circle the water, while the skies remain completely open.',
+        'Flooded lagoons split the eastern basin into narrow causeways shrouded in mist. Ground herds must wind along the shoreline while predators lurk beyond the water.',
       tactic:
-        'Build a Sky Roost [X] to hatch flying Pteranodons [F]. Soar across lagoons to lift the Fog of War and raid rival Nests from above.',
+        'Build a Sky Roost [X] to unleash flying Pteranodons [F]. Soar across lagoons to clear the Fog of War and flank enemy Nests.',
     },
     factions: [
       { id: 'p0', name: 'Your Clan', color: '#2563eb', isBot: false },
@@ -463,10 +466,11 @@ export const CAMPAIGN_MISSIONS = [
     allowedUnits: ['forager', 'raptor', 'triceratops', 'pteranodon'],
     allowedBuildings: ['enclosure', 'roost'],
     briefing: {
+      epigraph: '“Hold the basalt gates until the horn sounds at dawn.”',
       story:
-        'Two highland warbands have surrounded your southern bastion. Hold the Redrock Pass against three fierce assault waves, then strike back and seize their outposts.',
+        'Two highland warbands descend upon your southern stronghold from opposite passes. Survive three escalating siege waves, then drive north and break their camps.',
       tactic:
-        'Watch the Wave Countdown and red pings on the Valley Map. Use Hold Position [N] at the choke points with Triceratops in front!',
+        'Track the Wave Countdown and red pings on the Valley Map. Anchor both passes with Triceratops on Hold Position [N]!',
     },
     factions: [
       { id: 'p0', name: 'Your Clan', color: '#2563eb', isBot: false },
@@ -578,10 +582,11 @@ export const CAMPAIGN_MISSIONS = [
     allowedUnits: ['forager', 'raptor', 'triceratops', 'pteranodon', 'trex'],
     allowedBuildings: ['enclosure', 'roost', 'arena'],
     briefing: {
+      epigraph: '“When the crater trembles, only a tyrant answers.”',
       story:
-        'Inside the smoldering Obsidian Caldera rules the Sovereign Clan and their ancient Alpha T-Rex. Only a rival apex predator can break their grip.',
+        'Deep within the smoldering Obsidian Caldera rules the Sovereign Clan and their ancient Alpha T-Rex. Only a rival apex titan can topple their throne.',
       tactic:
-        'Secure Stone & Amber around the rim, construct an Apex Arena [C], hatch your own T-Rex [T], and crush the Obsidian Sovereign.',
+        'Mine Stone & Amber around the crater rim, raise an Apex Arena [C], hatch your own T-Rex [T], and crush the Sovereign.',
     },
     factions: [
       { id: 'p0', name: 'Your Clan', color: '#2563eb', isBot: false },
@@ -671,10 +676,11 @@ export const CAMPAIGN_MISSIONS = [
     allowedUnits: ['forager', 'raptor', 'triceratops', 'pteranodon', 'trex'],
     allowedBuildings: ['enclosure', 'roost', 'arena'],
     briefing: {
+      epigraph: '“Four banners enter Grand Pangea. One clan claims the age.”',
       story:
-        'All three great clans converge upon Grand Pangea for final supremacy. With every building and dinosaur species at your command, claim the crown of the valley.',
+        'Three veteran clans converge on the heart of Grand Pangea for final dominion. Every structure and prehistoric beast is now yours to command.',
       tactic:
-        'Expand rapidly, combine Triceratops shields with Raptors, Pteranodons, and T-Rexes, and hold 8 of 10 Nests (80%) for 15 seconds to claim ultimate victory.',
+        'Expand fast, pair Triceratops shields with Raptors, Pteranodons & T-Rexes, and hold 8 of 10 Nests (80%) for 15 seconds.',
     },
     factions: [
       { id: 'p0', name: 'Your Clan', color: '#2563eb', isBot: false },

@@ -499,6 +499,7 @@ export function GameView({
     (type) => {
       const engine = engineRef.current
       if (!engine) return
+      if (!engine.isBuildingAllowed(type)) return
       const faction = engine.getFaction(localId)
       if (!engine.canAffordBuilding(faction, type)) return
       if (!engine.units.some((u) => u.factionId === localId && u.type === 'forager')) return
@@ -964,7 +965,7 @@ export function GameView({
   const typeCounts = {}
   for (const u of selUnits) typeCounts[u.type] = (typeCounts[u.type] || 0) + 1
 
-  const requiredCamps = Math.ceil(10 * DOMINATION_THRESHOLD)
+  const requiredCamps = Math.ceil((hud?.totalCamps || 10) * DOMINATION_THRESHOLD)
 
   const practiceAction = () => {
     if (lessonStep === 2) { handleQueue('raptor'); return }

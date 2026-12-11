@@ -455,7 +455,8 @@ function drawNestCamp(ctx, camp, engine, isSelected, isHovered, isVisible) {
   }
 
   // Faction-colored wooden banner pole & fluttering flag on nest rim
-  const wave = Math.sin(engine.time * 4.5 + camp.id) * 3.5
+  const campSeed = typeof camp.id === 'number' ? camp.id : String(camp.id).length * 1.7
+  const wave = Math.sin(engine.time * 4.5 + campSeed) * 3.5
   ctx.save()
   ctx.translate(CAMP_BASE_RADIUS - 12, -CAMP_BASE_RADIUS + 8)
   // Pole shadow

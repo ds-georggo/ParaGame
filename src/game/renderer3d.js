@@ -1166,13 +1166,22 @@ function createCampNest3D(camp, wovenRim, shell) {
   return { group, flag, flagGeo, flagMat, ringMat, selRing, capRing, capMat, hpSprite, hpMat, lastOwner: undefined, lastHpBucket: 20, lastCap: -1 }
 }
 
+function hashSeed(seed) {
+  if (typeof seed === 'number' && Number.isFinite(seed)) return seed
+  const str = String(seed ?? '')
+  let h = 0
+  for (let i = 0; i < str.length; i++) h = ((h << 5) - h + str.charCodeAt(i)) | 0
+  return (h & 0xff) * 0.1
+}
+
 function waveFlag(entry, time, seed) {
   const pos = entry.flagGeo.attributes.position
   if (!entry.flagBase) entry.flagBase = Float32Array.from(pos.array)
   const base = entry.flagBase
+  const phase = hashSeed(seed)
   for (let i = 0; i < pos.count; i++) {
     const x = base[i * 3]
-    pos.array[i * 3 + 2] = base[i * 3 + 2] + Math.sin(time * 5 + x * 0.25 + seed) * (x / 36) * 4
+    pos.array[i * 3 + 2] = base[i * 3 + 2] + Math.sin(time * 5 + x * 0.25 + phase) * (x / 36) * 4
   }
   pos.needsUpdate = true
 }
@@ -1333,8 +1342,9 @@ function createResourceNode3D(res, coniferGeo) {
   }
 
   const style = RES_STYLE[res.type]
+  const resRad = Number.isFinite(res.radius) ? res.radius : res.type === 'wood' ? 24 : 22
   const harvestRing = new THREE.Mesh(
-    new THREE.RingGeometry(res.radius + 5, res.radius + 9, 40),
+    new THREE.RingGeometry(resRad + 5, resRad + 9, 40),
     new THREE.MeshBasicMaterial({ color: style.color, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }),
   )
   harvestRing.rotation.x = -Math.PI / 2
