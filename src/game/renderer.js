@@ -289,6 +289,31 @@ export function renderMinimap({ ctx, width, height, terrainCanvas, fog, engine, 
     ctx.restore()
   }
 
+  // Tactical minimap pings (red for incoming attack waves, green for reinforcements)
+  if (engine.minimapPings?.length) {
+    const now = engine.time || 0
+    for (const ping of engine.minimapPings) {
+      if (ping.until <= now) continue
+      const px = ping.x * sx
+      const py = ping.y * sy
+      const phase = ((now - ping.createdAt) * 1.8) % 1
+      const r = 4 + phase * 18
+      ctx.save()
+      ctx.strokeStyle = ping.color || '#ef4444'
+      ctx.globalAlpha = Math.max(0.15, 1 - phase)
+      ctx.lineWidth = 2.2
+      ctx.beginPath()
+      ctx.arc(px, py, r, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.fillStyle = ping.color || '#ef4444'
+      ctx.globalAlpha = 0.92
+      ctx.beginPath()
+      ctx.arc(px, py, 3.2, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+    }
+  }
+
   // Crisp white camera viewport frustum clamped cleanly inside the Minimap border
   ctx.strokeStyle = '#ffffff'
   ctx.lineWidth = 1.6

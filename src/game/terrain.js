@@ -12,14 +12,14 @@ function mulberry32(seed) {
 }
 
 // Sunlit Age of Empires II-style prehistoric daylight terrain baked onto an offscreen canvas
-export function createTerrainCanvas(seed = 1337) {
+export function createTerrainCanvas(seed = 1337, { biome = null, waterPonds = null, camps = null } = {}) {
   const canvas = document.createElement('canvas')
   canvas.width = WORLD_WIDTH
   canvas.height = WORLD_HEIGHT
   const ctx = canvas.getContext('2d')
   const rand = mulberry32(seed)
 
-  // 1. Warm sunlit olive-green prehistoric meadow base
+  // 1. Base biome meadow/canyon/lagoon/volcanic gradient
   const bg = ctx.createRadialGradient(
     WORLD_WIDTH * 0.48,
     WORLD_HEIGHT * 0.45,
@@ -28,9 +28,9 @@ export function createTerrainCanvas(seed = 1337) {
     WORLD_HEIGHT * 0.5,
     WORLD_WIDTH * 0.72,
   )
-  bg.addColorStop(0, '#78944f')
-  bg.addColorStop(0.55, '#647f42')
-  bg.addColorStop(1, '#4f6835')
+  bg.addColorStop(0, biome?.groundCenter || '#78944f')
+  bg.addColorStop(0.55, biome?.groundMid || '#647f42')
+  bg.addColorStop(1, biome?.groundEdge || '#4f6835')
   ctx.fillStyle = bg
   ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT)
 
@@ -86,7 +86,7 @@ export function createTerrainCanvas(seed = 1337) {
   }
 
   // 4. Warm prehistoric watering holes, rivers & mud flats (kept outside nests)
-  const ponds = WATER_PONDS.map((p) => ({ ...p, rot: 0 }))
+  const ponds = (waterPonds || WATER_PONDS).map((p) => ({ ...p, rot: 0 }))
   for (const p of ponds) {
     ctx.save()
     ctx.translate(p.x, p.y)
@@ -104,11 +104,11 @@ export function createTerrainCanvas(seed = 1337) {
     ctx.ellipse(0, 0, p.rx + 7, p.ry + 6, 0, 0, Math.PI * 2)
     ctx.fill()
 
-    // Sunlit shallow turquoise-olive water
+    // Water fill tinted to active biome
     const water = ctx.createRadialGradient(-p.rx * 0.2, -p.ry * 0.2, 8, 0, 0, p.rx)
-    water.addColorStop(0, '#5ea8a2')
-    water.addColorStop(0.6, '#3e807d')
-    water.addColorStop(1, '#2d5f60')
+    water.addColorStop(0, biome?.waterSurface || '#5ea8a2')
+    water.addColorStop(0.6, biome?.waterSurface || '#3e807d')
+    water.addColorStop(1, biome?.waterDeep || '#2d5f60')
     ctx.fillStyle = water
     ctx.beginPath()
     ctx.ellipse(0, 0, p.rx, p.ry, 0, 0, Math.PI * 2)
@@ -127,16 +127,21 @@ export function createTerrainCanvas(seed = 1337) {
   }
 
   // 5. Natural curved earthy dirt trails with soft feathered edges & scattered pebbles
-  const trails = [
-    [0, 4], [4, 1], [0, 6], [6, 2], [2, 5], [5, 3], [3, 7], [7, 1],
-    [6, 8], [8, 4], [8, 9], [9, 5], [9, 7], [6, 9], [8, 7],
-  ]
+  const activeCamps = camps && camps.length >= 2 ? camps : CAMP_LAYOUT
+  const trails =
+    camps && camps.length >= 2
+      ? activeCamps.slice(0, -1).map((_, idx) => [idx, idx + 1])
+      : [
+          [0, 4], [4, 1], [0, 6], [6, 2], [2, 5], [5, 3], [3, 7], [7, 1],
+          [6, 8], [8, 4], [8, 9], [9, 5], [9, 7], [6, 9], [8, 7],
+        ]
   ctx.save()
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   for (const [aIdx, bIdx] of trails) {
-    const a = CAMP_LAYOUT[aIdx]
-    const b = CAMP_LAYOUT[bIdx]
+    const a = activeCamps[aIdx]
+    const b = activeCamps[bIdx]
+    if (!a || !b) continue
     const dx = b.x - a.x
     const dy = b.y - a.y
     const nx = -dy

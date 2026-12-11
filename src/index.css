@@ -845,10 +845,10 @@ input {
   --hud-face: "Segoe UI", system-ui, sans-serif;
   position: relative;
   flex-shrink: 0;
-  height: clamp(114px, calc(154 * var(--u)), 204px);
+  height: clamp(134px, calc(168 * var(--u)), 214px);
   padding: clamp(4px, calc(6.5 * var(--u)), 9px) clamp(6px, calc(10 * var(--u)), 14px) clamp(5px, calc(7.5 * var(--u)), 10px);
   display: grid;
-  grid-template-columns: clamp(132px, calc(178 * var(--u)), 240px) minmax(0, 1fr) clamp(300px, calc(420 * var(--u)), 540px);
+  grid-template-columns: clamp(150px, calc(196 * var(--u)), 260px) minmax(0, 1fr) clamp(324px, calc(448 * var(--u)), 576px);
   grid-template-rows: minmax(0, 1fr);
   gap: clamp(5px, calc(8 * var(--u)), 12px);
   color: var(--bone);
@@ -1155,10 +1155,11 @@ input {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0;
-  padding: 1px 2px;
+  gap: 1px;
+  padding: 2px 4px;
   min-height: 0;
   min-width: 0;
+  overflow: hidden;
   background: #ead9b5;
   border: 2px solid #b7a888;
   border-radius: 4px 1px;
@@ -1166,7 +1167,7 @@ input {
   cursor: pointer;
   transition: background-color .12s, border-color .12s, box-shadow .12s;
 }
-.cmd-btn > svg { width: auto; height: clamp(13px, calc(21 * var(--u)), 28px); max-width: 70%; flex: 0 1 auto; min-height: 0; }
+.cmd-btn > svg { width: auto; height: clamp(15px, calc(22 * var(--u)), 28px); max-width: 58%; flex: 0 0 auto; }
 .cmd-btn.build {
   background: #dbb18b;
   border-color: #c59c70;
@@ -1176,7 +1177,7 @@ input {
   background: #42483c;
   border-color: #727965;
 }
-.cmd-btn.order > svg { height: clamp(11px, calc(17 * var(--u)), 22px); }
+.cmd-btn.order > svg { height: clamp(13px, calc(18 * var(--u)), 23px); }
 .cmd-btn[aria-disabled="true"] {
   color: #e4dccb;
   background: #454640;
@@ -1214,9 +1215,12 @@ input {
   box-shadow: inset 0 0 0 2px #533920;
 }
 .cmd-label {
-  font-size: clamp(8.5px, calc(10.5 * var(--u)), 12.5px);
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
   font-weight: 700;
   line-height: 1.05;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 @media (min-width: 681px) {
   .cmd-label { white-space: nowrap; }
@@ -1225,9 +1229,11 @@ input {
   position: absolute;
   top: 2px;
   right: 2px;
-  padding: 1px 3px;
-  font-size: clamp(7.5px, calc(9 * var(--u)), 10.5px);
+  padding: 0 3px;
+  font-size: clamp(7.5px, calc(8.5 * var(--u)), 10px);
+  line-height: 1.25;
   border-color: #827159;
+  background: rgba(32, 35, 31, 0.14);
 }
 .select-all-btn {
   display: inline-flex;
@@ -1365,4 +1371,377 @@ input {
   display: flex;
   justify-content: center;
   gap: 12px;
+}
+
+/* ==================== CAMPAIGN MAP, BRIEFING & MISSION HUD ==================== */
+.landing-actions-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.campaign-entry-btn {
+  border-color: #d9a868 !important;
+  background: linear-gradient(155deg, #433a29, #2f362c) !important;
+}
+.unlocked-pill {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #1f331c;
+  background: #a3e68a;
+  border: 1px solid #4d8a3a;
+}
+
+.campaign-card {
+  padding-bottom: clamp(12px, calc(16 * var(--lu)), 22px);
+}
+.camp-subline {
+  font-size: clamp(11px, calc(12.5 * var(--lu)), 15px);
+  color: #d7c7a7;
+  margin-top: 2px;
+}
+.campaign-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.95fr);
+  gap: clamp(12px, calc(18 * var(--lu)), 24px);
+  padding-top: clamp(12px, calc(16 * var(--lu)), 22px);
+  align-items: start;
+}
+.camp-map-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1000 / 560;
+  border: 2px solid #9e845c;
+  border-radius: 8px 3px;
+  overflow: hidden;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+  background: #182b31;
+}
+.camp-map-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.camp-node {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #fff6e0;
+  cursor: pointer;
+  z-index: 2;
+}
+.camp-node-num {
+  width: clamp(28px, calc(34 * var(--lu)), 44px);
+  height: clamp(28px, calc(34 * var(--lu)), 44px);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font: 700 clamp(12px, calc(14 * var(--lu)), 18px)/1 Georgia, serif;
+  background: linear-gradient(160deg, #e5b772, #9b6a2c);
+  color: #291e12;
+  border: 2px solid #fff0cc;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.camp-node.cleared .camp-node-num {
+  background: linear-gradient(160deg, #8ee07a, #3c8635);
+  color: #132510;
+}
+.camp-node.locked .camp-node-num {
+  background: #3d4039;
+  color: #b7b3a4;
+  border-color: #7c7869;
+}
+.camp-node.active .camp-node-num,
+.camp-node:hover .camp-node-num {
+  transform: scale(1.14);
+  box-shadow: 0 0 0 3px #ffdc96, 0 5px 14px rgba(0, 0, 0, 0.6);
+}
+.camp-node-tag {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(24, 28, 22, 0.88);
+  border: 1px solid #8a7756;
+  font-size: clamp(9.5px, calc(11 * var(--lu)), 13px);
+  white-space: nowrap;
+}
+.camp-stars {
+  display: inline-flex;
+  gap: 1px;
+  font-size: clamp(10px, calc(11.5 * var(--lu)), 14px);
+}
+.camp-stars .star,
+.summary-star-icons .star {
+  color: #6b6352;
+}
+.camp-stars .star.on,
+.summary-star-icons .star.on {
+  color: #f6c453;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+.camp-legend {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: clamp(10.5px, calc(12 * var(--lu)), 14px);
+  color: #d6c8ac;
+}
+
+.campaign-briefing {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(8px, calc(10 * var(--lu)), 14px);
+  padding: clamp(12px, calc(16 * var(--lu)), 22px);
+  background: linear-gradient(155deg, #efe2c4, #dfcca4);
+  color: #2f251b;
+  border: 2px solid #8f7249;
+  border-radius: 6px 2px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+}
+.brief-kicker {
+  font-size: clamp(9.5px, calc(11 * var(--lu)), 13px);
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: #7c4d27;
+}
+.campaign-briefing h2 {
+  margin: 0;
+  font: 700 clamp(20px, calc(26 * var(--lu)), 34px)/1.1 Georgia, serif;
+  color: #2c2015;
+}
+.brief-story {
+  margin: 0;
+  font-size: clamp(12px, calc(13.5 * var(--lu)), 16px);
+  line-height: 1.42;
+}
+.brief-tactic {
+  margin: 0;
+  padding: 7px 9px;
+  background: rgba(138, 102, 54, 0.14);
+  border-left: 3px solid #9c573a;
+  font-size: clamp(11.5px, calc(12.5 * var(--lu)), 15px);
+}
+.brief-label {
+  font-size: clamp(9.5px, calc(10.5 * var(--lu)), 12.5px);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #6b4b2a;
+}
+.brief-unlock-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.unlock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  background: #f8eed8;
+  border: 1px solid #a9916b;
+  font-size: clamp(11px, calc(12 * var(--lu)), 14px);
+  font-weight: 650;
+}
+.brief-objectives ul {
+  margin: 4px 0 6px;
+  padding-left: 18px;
+  font-size: clamp(11.5px, calc(13 * var(--lu)), 15px);
+}
+.brief-bonus {
+  font-size: clamp(11px, calc(12.5 * var(--lu)), 14.5px);
+  font-weight: 650;
+  color: #7c4a0a;
+}
+.brief-par {
+  margin-top: 4px;
+  font-size: clamp(11px, calc(12 * var(--lu)), 14px);
+  color: #544332;
+}
+.brief-difficulty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.diff-toggle {
+  display: inline-flex;
+  border: 1px solid #8a714d;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.diff-toggle button {
+  padding: 4px 12px;
+  border: 0;
+  background: #e5d4b0;
+  color: #3d2e1e;
+  font: 700 clamp(11px, calc(12 * var(--lu)), 14px)/1.2 "Segoe UI", system-ui, sans-serif;
+  cursor: pointer;
+}
+.diff-toggle button[aria-pressed="true"] {
+  background: #3d4436;
+  color: #ffe7b8;
+}
+.brief-launch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* In-game Campaign Mission Panel & Advisor Toast */
+.mission-panel {
+  width: clamp(206px, calc(268 * var(--u)), 330px);
+}
+.wave-countdown {
+  width: 100%;
+  margin: 2px 0 5px;
+  padding: 4px 7px;
+  border: 1px solid #9e2a2b;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #b83333, #871f1f);
+  color: #fff6e5;
+  font: 600 clamp(9.5px, calc(11 * var(--u)), 13px)/1.2 "Segoe UI", system-ui, sans-serif;
+  cursor: pointer;
+  text-align: center;
+}
+.wave-countdown:hover {
+  filter: brightness(1.1);
+}
+.mission-obj-list {
+  list-style: none;
+  margin: 2px 0 5px;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+}
+.mission-obj-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: clamp(9.5px, calc(11 * var(--u)), 13px);
+  line-height: 1.25;
+}
+.mission-obj-list li.done {
+  color: #2f6b2f;
+  text-decoration: line-through;
+  opacity: 0.85;
+}
+.obj-check {
+  font-weight: 700;
+  flex-shrink: 0;
+}
+.obj-label {
+  flex: 1;
+}
+.obj-prog {
+  font-weight: 700;
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
+  color: #5b452d;
+  white-space: nowrap;
+}
+.mission-bonus {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 5px;
+  border-radius: 3px;
+  background: rgba(212, 160, 52, 0.22);
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
+  color: #6b4209;
+}
+.mission-bonus.failed {
+  background: rgba(140, 43, 43, 0.14);
+  color: #7c2d2d;
+}
+.mission-par-row {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4px;
+  padding-top: 3px;
+  border-top: 1px solid var(--parch-edge);
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
+  color: var(--ink-soft);
+}
+.advisor-toast {
+  position: absolute;
+  top: clamp(8px, calc(12 * var(--u)), 16px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(560px, 62vw);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: clamp(6px, calc(8 * var(--u)), 11px) clamp(10px, calc(14 * var(--u)), 18px);
+  background: rgba(34, 38, 30, 0.94);
+  color: #fbf0d6;
+  border: 2px solid #d9a762;
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  font: 500 clamp(10.5px, calc(12.5 * var(--u)), 14.5px)/1.35 "Segoe UI", system-ui, sans-serif;
+  z-index: 16;
+  cursor: pointer;
+}
+.advisor-tag {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: #e5b268;
+  color: #2b2013;
+  font-size: clamp(8.5px, calc(10 * var(--u)), 11.5px);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  flex-shrink: 0;
+}
+.summary-stars {
+  margin: 0 auto 14px;
+  padding: 10px 14px;
+  max-width: 440px;
+  background: rgba(66, 52, 30, 0.1);
+  border: 1px solid var(--parch-edge);
+  border-radius: 6px;
+}
+.summary-star-icons {
+  font-size: 30px;
+  letter-spacing: 6px;
+  line-height: 1;
+  margin-bottom: 6px;
+}
+.summary-star-breakdown {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.summary-star-breakdown .met {
+  color: #2b6e2b;
+  font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .campaign-grid {
+    grid-template-columns: 1fr;
+  }
+  .landing-actions-3 {
+    grid-template-columns: 1fr;
+  }
 }

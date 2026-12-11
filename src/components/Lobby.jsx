@@ -1,5 +1,6 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react'
 import { BOT_NAMES, BUILDING_TYPES, NEON_COLORS, UNIT_LIST } from '../game/constants'
+import { CAMPAIGN_MISSIONS, getCampaignUnlockedUnits, loadCampaignProgress } from '../game/campaign'
 import { buildInviteLink, generateRoomCode, getRoomCodeFromUrl, isSupabaseConfigured } from '../lib/roomCodes'
 import { DinoIcon } from './DinoIcons'
 import { ValleyExhibit } from './ValleyExhibit'
@@ -40,8 +41,17 @@ function buildFourFactionRoster(humans) {
   return roster
 }
 
-export function Lobby({ clientId, onStartMatch, modelLooks, onModelLook }) {
+export function Lobby({ clientId, onStartMatch, onOpenCampaign, modelLooks, onModelLook }) {
   const initialRoomFromUrl = useMemo(() => getRoomCodeFromUrl(), [])
+  const campaignProgress = useMemo(() => loadCampaignProgress(), [])
+  const campaignCleared = useMemo(
+    () => CAMPAIGN_MISSIONS.filter((m) => campaignProgress[m.id]?.completed).length,
+    [campaignProgress],
+  )
+  const campaignUnlockedUnits = useMemo(
+    () => getCampaignUnlockedUnits(campaignProgress),
+    [campaignProgress],
+  )
   const [playerName, setPlayerName] = useState(
     () => localStorage.getItem('paragame_name') || 'DinoCommander',
   )
@@ -316,7 +326,14 @@ export function Lobby({ clientId, onStartMatch, modelLooks, onModelLook }) {
                 <button type="button" className="landing-play" onClick={() => handleStartSingleplayer()}>
                   Play solo <span>vs. 3 AI clans</span><b aria-hidden="true">→</b>
                 </button>
-                <div className="landing-actions">
+                <div className="landing-actions landing-actions-3">
+                  <button
+                    type="button"
+                    className="campaign-entry-btn"
+                    onClick={() => onOpenCampaign?.({ playerName: playerName.trim() || 'DinoCommander', playerColor: selectedColor })}
+                  >
+                    Campaign <small>{campaignCleared}/{CAMPAIGN_MISSIONS.length} stages cleared</small>
+                  </button>
                   <button type="button" onClick={() => handleStartSingleplayer(true)}>Learn to play <small>Guided tutorial</small></button>
                   <button type="button" onClick={() => setMode('multiplayer')}>Multiplayer <small>Create or join a room</small></button>
                 </div>
@@ -397,6 +414,7 @@ export function Lobby({ clientId, onStartMatch, modelLooks, onModelLook }) {
                     <div className="legend-top">
                       <strong>
                         [{u.hotkey}] {u.name} <span className="role-pill">{u.roleTag}</span>
+                        {campaignUnlockedUnits.has(u.id) && <span className="unlocked-pill">Unlocked</span>}
                       </strong>
                       <span className="amber-cost">
                         {u.requiresBuilding
@@ -414,10 +432,10 @@ export function Lobby({ clientId, onStartMatch, modelLooks, onModelLook }) {
 
             <ul className="controls-list">
               <li>
-                <strong>Left-Click & Drag:</strong> Box-select dinosaurs • Click a Nest to set the production camp
+                <strong>Left-Click & Drag:</strong> Box-select dinosaurs • Click a Nest to set the active hatchery
               </li>
               <li>
-                <strong>Right-Click:</strong> Move, attack, capture camps (4s), or send Foragers to gather Food / Wood / Stone
+                <strong>Right-Click:</strong> Move, attack, capture Nests (4s), or send Foragers to gather Food / Wood / Stone
               </li>
               <li>
                 <strong>WASD / Arrows / Middle-Drag / Wheel:</strong> Smooth camera pan &amp; cursor zoom • <strong>H / Home:</strong> Center on Great Nest
@@ -426,7 +444,7 @@ export function Lobby({ clientId, onStartMatch, modelLooks, onModelLook }) {
                 <strong>Q E R F T:</strong> Train Dinos • <strong>Z X C:</strong> Build • <strong>Space:</strong> Select Army • <strong>.</strong> Idle Forager
               </li>
               <li>
-                <strong>Victory:</strong> Hold <strong>80% of all camps (8/10)</strong> for <strong>15 seconds</strong>!
+                <strong>Victory:</strong> Hold <strong>80% of all Nests (8/10)</strong> for <strong>15 seconds</strong>!
               </li>
             </ul>
             </div>

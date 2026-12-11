@@ -95,12 +95,13 @@ export class FogOfWar {
         const cx = s.x * scaleX
         const cy = s.y * scaleY
         const rr = s.r * scaleX
-        const g = exploredCtx.createRadialGradient(cx, cy, rr * 0.65, cx, cy, rr * 1.05)
+        const g = exploredCtx.createRadialGradient(cx, cy, rr * 0.52, cx, cy, rr * 1.14)
         g.addColorStop(0, 'rgba(0,0,0,1)')
+        g.addColorStop(0.6, 'rgba(0,0,0,0.72)')
         g.addColorStop(1, 'rgba(0,0,0,0)')
         exploredCtx.fillStyle = g
         exploredCtx.beginPath()
-        exploredCtx.arc(cx, cy, rr * 1.05, 0, Math.PI * 2)
+        exploredCtx.arc(cx, cy, rr * 1.14, 0, Math.PI * 2)
         exploredCtx.fill()
       }
       exploredCtx.globalCompositeOperation = 'source-over'
@@ -108,7 +109,7 @@ export class FogOfWar {
       // 2. Render per-frame dimmed shroud for explored-but-unseen areas
       ctx.globalCompositeOperation = 'source-over'
       ctx.clearRect(0, 0, mapW, mapH)
-      ctx.fillStyle = 'rgba(22, 26, 17, 0.50)'
+      ctx.fillStyle = 'rgba(22, 26, 17, 0.48)'
       ctx.fillRect(0, 0, mapW, mapH)
 
       // 3. Carve silky radial active vision circles out of the dimmed shroud
@@ -117,12 +118,12 @@ export class FogOfWar {
         const cx = s.x * scaleX
         const cy = s.y * scaleY
         const rr = s.r * scaleX
-        const g = ctx.createRadialGradient(cx, cy, rr * 0.62, cx, cy, rr)
+        const g = ctx.createRadialGradient(cx, cy, rr * 0.55, cx, cy, rr * 1.04)
         g.addColorStop(0, 'rgba(0,0,0,1)')
         g.addColorStop(1, 'rgba(0,0,0,0)')
         ctx.fillStyle = g
         ctx.beginPath()
-        ctx.arc(cx, cy, rr, 0, Math.PI * 2)
+        ctx.arc(cx, cy, rr * 1.04, 0, Math.PI * 2)
         ctx.fill()
       }
 

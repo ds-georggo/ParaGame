@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { soundEngine } from '../game/audio'
+import { BIOMES, getNextMission, saveMissionResult } from '../game/campaign'
 import {
   BUILDING_LIST,
   BUILDING_TYPES,
@@ -65,7 +66,15 @@ function formatTime(sec) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, modelLooks, onModelLook }) {
+export function GameView({
+  matchConfig,
+  clientId,
+  onExitToLobby,
+  onPlayAgain,
+  onNextMission,
+  modelLooks,
+  onModelLook,
+}) {
   const canvasRef = useRef(null)
   const miniRef = useRef(null)
   const renderer3dRef = useRef(null)
@@ -96,14 +105,19 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
   useEffect(() => { lookRef.current = modelLooks }, [modelLooks])
 
   const localId = matchConfig.localFactionId
-  const isAuthority = matchConfig.mode === 'singleplayer' || matchConfig.hostClientId === clientId
+  const isAuthority =
+    matchConfig.mode === 'singleplayer' || matchConfig.mode === 'campaign' || matchConfig.hostClientId === clientId
+  const isCampaign = matchConfig.mode === 'campaign' && Boolean(matchConfig.scenario)
   const guided = matchConfig.mode === 'singleplayer' && matchConfig.tutorial === true
   const [lessonStep, setLessonStep] = useState(0)
+  const [advisorToast, setAdvisorToast] = useState(null)
+  const [campaignResult, setCampaignResult] = useState(null)
+  const advisorTimerRef = useRef(null)
 
   const [hud, setHud] = useState(null)
   const [mode, setMode] = useState(null)
   const [muted, setMuted] = useState(soundEngine.isMuted())
-  const [netConnected, setNetConnected] = useState(matchConfig.mode === 'singleplayer')
+  const [netConnected, setNetConnected] = useState(matchConfig.mode !== 'multiplayer')
   const [, setSelVersion] = useState(0)
 
   const broadcastEvent = useCallback((event, payload) => {
@@ -155,7 +169,13 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
   }, [localId])
 
   const openMatch = useCallback(() => {
-    const terrainCanvas = createTerrainCanvas(matchConfig.seed || 1337)
+    const scenario = matchConfig.scenario || null
+    const biome = scenario?.biomeId ? BIOMES[scenario.biomeId] : null
+    const terrainCanvas = createTerrainCanvas(matchConfig.seed || 1337, {
+      biome,
+      waterPonds: scenario?.waterPonds || null,
+      camps: scenario?.camps || null,
+    })
     const fog = new FogOfWar()
     fogRef.current = fog
 
@@ -163,7 +183,14 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
       factions: matchConfig.factions,
       localFactionId: localId,
       isAuthority,
+      scenario,
+      difficulty: matchConfig.difficulty || 'standard',
       callbacks: {
+        onAdvisor: (text) => {
+          setAdvisorToast(text)
+          if (advisorTimerRef.current) clearTimeout(advisorTimerRef.current)
+          advisorTimerRef.current = setTimeout(() => setAdvisorToast(null), 7000)
+        },
         onSpawn: (unitType, factionId) => {
           if (factionId === localId || unitType === 'trex') soundEngine.playSpawn(unitType)
           if (guided && factionId === localId && unitType === 'raptor') {
@@ -185,6 +212,17 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
         onDominationAlarm: (secondsLeft) => soundEngine.playDominationAlarm(secondsLeft),
         onMatchEnd: (winnerId, reason) => {
           soundEngine.playMatchEnd(winnerId === localId)
+          if (scenario && winnerId === localId) {
+            const bonusMet = Boolean(engine.scenarioState.bonusObjective?.done)
+            const parMet = engine.time <= scenario.parTime
+            const saved = saveMissionResult(scenario.id, {
+              time: engine.time,
+              bonusMet,
+              parTime: scenario.parTime,
+              difficulty: matchConfig.difficulty || 'standard',
+            })
+            setCampaignResult({ ...saved, bonusMet, parMet })
+          }
           if (isAuthority && matchConfig.mode === 'multiplayer') {
             broadcastEvent('match_over', { winnerId, reason, snapshot: engine.exportSnapshot() })
           }
@@ -973,7 +1011,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
               <span className="res-ico stone" />
               <strong>{me.stone}</strong>
             </div>
-            <div className="res-chip" title="Amber (passive income from captured camps)">
+            <div className="res-chip" title="Amber (passive income from captured Nests)">
               <span className="res-ico amber" />
               <strong>{me.amber}</strong>
               <em>+{me.amberIncome.toFixed(1)}/s</em>
@@ -1007,6 +1045,8 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
                   <span className={`status-dot ${netConnected ? 'online' : 'offline'}`} />
                   Room {matchConfig.roomCode}
                 </>
+              ) : isCampaign ? (
+                `Stage ${matchConfig.scenario.stage} · ${matchConfig.difficulty === 'hard' ? 'Hard' : 'Standard'}`
               ) : (
                 guided ? 'Guided practice' : 'Solo vs 3 AI'
               )}
@@ -1051,12 +1091,51 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
             <button type="button" className="landing-back" onClick={onExitToLobby}>Leave tutorial</button>
           </aside>
         )}
-        {hud && !guided && (
+        {hud && isCampaign && hud.scenario && (
+          <aside className="victory-panel mission-panel" aria-label="Mission objectives">
+            <div className="vp-title">
+              STAGE {hud.scenario.stage} · {hud.scenario.title.toUpperCase()}
+            </div>
+            {hud.scenario.nextWave && (
+              <button
+                type="button"
+                className="wave-countdown"
+                title="Click to inspect incoming wave direction"
+                onClick={() => {
+                  cameraRef.current.x = hud.scenario.nextWave.x
+                  cameraRef.current.y = hud.scenario.nextWave.y
+                }}
+              >
+                ⚔ Next wave in <strong>{formatTime(hud.scenario.nextWave.remaining)}</strong>
+              </button>
+            )}
+            <ul className="mission-obj-list">
+              {hud.scenario.objectives.map((o) => (
+                <li key={o.id} className={o.done ? 'done' : ''}>
+                  <span className="obj-check" aria-hidden="true">{o.done ? '✓' : '○'}</span>
+                  <span className="obj-label">{o.label}</span>
+                  {o.progressText && <span className="obj-prog">{o.progressText}</span>}
+                </li>
+              ))}
+            </ul>
+            {hud.scenario.bonusObjective && (
+              <div className={`mission-bonus ${hud.scenario.bonusObjective.done ? 'done' : 'failed'}`}>
+                <span>★ {hud.scenario.bonusObjective.label}</span>
+                <strong>{hud.scenario.bonusObjective.progressText}</strong>
+              </div>
+            )}
+            <div className="mission-par-row">
+              <span>Par Time: {formatTime(hud.scenario.parTime)}</span>
+              <span>Nests: {me?.campsOwned ?? 0}/{hud.totalCamps || 10}</span>
+            </div>
+          </aside>
+        )}
+        {hud && !guided && !isCampaign && (
           <aside className="victory-panel">
             <div className="vp-title">PATHS TO VICTORY &amp; SCORE</div>
             <div className="vp-sub">
-              Domination: hold {requiredCamps}/10 camps (80%) for 15s
-              {me ? ` — you: ${me.campsOwned}/10` : ''}
+              Domination: hold {requiredCamps}/{hud.totalCamps || 10} Nests (80%) for 15s
+              {me ? ` — you: ${me.campsOwned}/${hud.totalCamps || 10}` : ''}
             </div>
             <div className="vp-bar">
               {hud.factions.map((f) => (
@@ -1064,7 +1143,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
                   key={f.id}
                   className="vp-seg"
                   style={{ width: `${f.campPercent}%`, backgroundColor: f.color }}
-                  title={`${f.name}: ${f.campsOwned}/10 camps`}
+                  title={`${f.name}: ${f.campsOwned}/${hud.totalCamps || 10} Nests`}
                 />
               ))}
               <div className="vp-marker" style={{ left: `${DOMINATION_THRESHOLD * 100}%` }} />
@@ -1073,11 +1152,18 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
               <div key={f.id} className={`vp-row ${f.id === localId ? 'is-me' : ''}`}>
                 <span className="vp-dot" style={{ backgroundColor: f.color }} />
                 <span className="vp-name">{f.name}</span>
-                <span className="vp-camps">{f.campsOwned} camps</span>
+                <span className="vp-camps">{f.campsOwned} Nests</span>
                 <strong>{f.score}</strong>
               </div>
             ))}
           </aside>
+        )}
+
+        {advisorToast && !hud?.matchOver && (
+          <div className="advisor-toast" role="status" aria-live="polite" onClick={() => setAdvisorToast(null)}>
+            <span className="advisor-tag">ADVISOR</span>
+            <span>{advisorToast}</span>
+          </div>
         )}
 
         {hud && !hud.matchOver && domFaction && (
@@ -1089,8 +1175,8 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
             </div>
             <div className="dom-sub">
               {domFaction.id === localId
-                ? 'Hold 80% of all camps until the timer ends!'
-                : 'Capture their camps now to break the domination!'}
+                ? 'Hold 80% of all Nests until the timer ends!'
+                : 'Capture their Nests now to break the domination!'}
             </div>
           </div>
         )}
@@ -1229,9 +1315,20 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
             </div>
           </section>
 
-          <CommandPanel me={me} nest={prodCamp} hasForager={hasForager} mode={mode}
-            onTrain={handleQueue} onBuild={startBuild} onMode={startMode}
-            onStop={handleStop} onHold={handleHold} onArmy={handleSelectAllArmy} />
+          <CommandPanel
+            me={me}
+            nest={prodCamp}
+            hasForager={hasForager}
+            mode={mode}
+            allowedUnits={matchConfig.scenario?.allowedUnits || null}
+            allowedBuildings={matchConfig.scenario?.allowedBuildings || null}
+            onTrain={handleQueue}
+            onBuild={startBuild}
+            onMode={startMode}
+            onStop={handleStop}
+            onHold={handleHold}
+            onArmy={handleSelectAllArmy}
+          />
         </footer>
       )}
 
@@ -1239,20 +1336,50 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
         <div className="summary-backdrop">
           <div className="summary-modal" style={{ borderColor: winner.color }}>
             <div className="summary-kicker">
-              {winner.id === localId ? 'APEX VICTORY' : 'EXTINCTION — DEFEAT'}
+              {isCampaign
+                ? winner.id === localId
+                  ? `STAGE ${matchConfig.scenario.stage} CLEARED`
+                  : `STAGE ${matchConfig.scenario.stage} FAILED`
+                : winner.id === localId
+                  ? 'APEX VICTORY'
+                  : 'EXTINCTION — DEFEAT'}
             </div>
             <h2 style={{ color: winner.color }}>
-              {winner.id === localId ? 'You Dominated the Island!' : `${winner.name} Wins!`}
+              {isCampaign
+                ? winner.id === localId
+                  ? matchConfig.scenario.title
+                  : `${winner.name} Prevailed`
+                : winner.id === localId
+                  ? 'You Dominated the Valley!'
+                  : `${winner.name} Wins!`}
             </h2>
             <p className="summary-reason">
-              Win Condition: <strong>{hud.winReason}</strong> • Match Duration: <strong>{formatTime(hud.time)}</strong>
+              Outcome: <strong>{hud.winReason}</strong> • Duration: <strong>{formatTime(hud.time)}</strong>
             </p>
+            {isCampaign && winner.id === localId && campaignResult && (
+              <div className="summary-stars">
+                <div className="summary-star-icons" aria-label={`${campaignResult.stars} of 3 stars earned`}>
+                  {[1, 2, 3].map((i) => (
+                    <span key={i} className={i <= campaignResult.stars ? 'star on' : 'star'}>★</span>
+                  ))}
+                </div>
+                <div className="summary-star-breakdown">
+                  <span className="met">✓ Mission Cleared</span>
+                  <span className={campaignResult.bonusMet ? 'met' : ''}>
+                    {campaignResult.bonusMet ? '✓' : '○'} Bonus Objective
+                  </span>
+                  <span className={campaignResult.parMet ? 'met' : ''}>
+                    {campaignResult.parMet ? '✓' : '○'} Par Time ({formatTime(matchConfig.scenario.parTime)})
+                  </span>
+                </div>
+              </div>
+            )}
             <table className="summary-table">
               <thead>
                 <tr>
-                  <th>Faction</th>
-                  <th>Final Camps</th>
-                  <th>Camps Captured</th>
+                  <th>Clan</th>
+                  <th>Final Nests</th>
+                  <th>Nests Captured</th>
                   <th>Dinos Spawned</th>
                   <th>Kills</th>
                   <th>Score</th>
@@ -1269,7 +1396,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
                         {f.id === localId ? ' (You)' : ''}
                       </td>
                       <td>
-                        {f.campsOwned}/10 ({f.campPercent}%)
+                        {f.campsOwned}/{hud.totalCamps || 10} ({f.campPercent}%)
                       </td>
                       <td>{f.campsCaptured}</td>
                       <td>{f.dinosSpawned}</td>
@@ -1280,11 +1407,16 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain, mo
               </tbody>
             </table>
             <div className="summary-actions">
-              <button type="button" className="primary-btn" onClick={onPlayAgain}>
-                Play Again
+              {isCampaign && winner.id === localId && onNextMission && getNextMission(matchConfig.scenario.id) && (
+                <button type="button" className="primary-btn" onClick={onNextMission}>
+                  Next Mission →
+                </button>
+              )}
+              <button type="button" className={isCampaign && winner.id === localId ? 'secondary-btn' : 'primary-btn'} onClick={onPlayAgain}>
+                {isCampaign ? 'Replay Stage' : 'Play Again'}
               </button>
               <button type="button" className="secondary-btn" onClick={onExitToLobby}>
-                Back to Lobby
+                {isCampaign ? 'Campaign Map' : 'Back to Lobby'}
               </button>
             </div>
           </div>

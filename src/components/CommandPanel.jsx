@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import { BUILDING_LIST, BUILDING_TYPES, MAX_QUEUE_LENGTH, UNIT_LIST } from '../game/constants'
+import { getUnlockStageForBuilding, getUnlockStageForUnit } from '../game/campaign'
 import { DinoIcon, OrderMark } from './DinoIcons'
 
 const RESOURCES = ['food', 'wood', 'stone', 'amber']
@@ -10,25 +11,50 @@ const ORDERS = [
   ['rally', 'Rally Point', 'G', 'Send newly hatched military units to a point on the map.'],
 ]
 
-export function CommandPanel({ me, nest, hasForager, mode, onTrain, onBuild, onMode, onStop, onHold, onArmy }) {
+export function CommandPanel({
+  me,
+  nest,
+  hasForager,
+  mode,
+  allowedUnits = null,
+  allowedBuildings = null,
+  onTrain,
+  onBuild,
+  onMode,
+  onStop,
+  onHold,
+  onArmy,
+}) {
   const [hover, setHover] = useState(null)
   const [focus, setFocus] = useState(null)
   const tipId = useId()
-  const train = UNIT_LIST.map((unit) => ({
-    spec: unit, kind: 'train', title: `Train ${unit.name}`, role: unit.roleTag,
-    description: `${unit.strengths} · ${unit.maxHp} HP · ${unit.damage} attack · ${unit.armor} armor`,
-    requirement: unit.requiresBuilding ? BUILDING_TYPES[unit.requiresBuilding].name : 'Great Nest',
-    blocked: !nest ? 'No owned nest' :
-      unit.requiresBuilding && !me.unlockedBuildings.includes(unit.requiresBuilding) ? 'Technology locked' :
-      me.supplyUsed >= me.supplyCap ? 'Population limit reached' :
-      nest.queue.length >= MAX_QUEUE_LENGTH ? 'Hatchery queue full' : null,
-    activate: () => onTrain(unit.id),
-  }))
-  const build = BUILDING_LIST.map((building) => ({
-    spec: building, kind: 'build', title: `Build ${building.name}`, description: building.description,
-    requirement: 'Forager worker', blocked: hasForager ? null : 'No Forager available',
-    pressed: mode === `build:${building.id}`, activate: () => onBuild(building.id),
-  }))
+  const train = UNIT_LIST.map((unit) => {
+    const campaignLocked = allowedUnits && !allowedUnits.includes(unit.id)
+    return {
+      spec: unit, kind: 'train', title: `Train ${unit.name}`, role: unit.roleTag,
+      description: `${unit.strengths} · ${unit.maxHp} HP · ${unit.damage} attack · ${unit.armor} armor`,
+      requirement: campaignLocked
+        ? `Campaign Stage ${getUnlockStageForUnit(unit.id)}`
+        : unit.requiresBuilding ? BUILDING_TYPES[unit.requiresBuilding].name : 'Great Nest',
+      blocked: campaignLocked ? `Unlocks in Stage ${getUnlockStageForUnit(unit.id)}` :
+        !nest ? 'No owned Nest' :
+        unit.requiresBuilding && !me.unlockedBuildings.includes(unit.requiresBuilding) ? 'Technology locked' :
+        me.supplyUsed >= me.supplyCap ? 'Population limit reached' :
+        nest.queue.length >= MAX_QUEUE_LENGTH ? 'Hatchery queue full' : null,
+      activate: () => onTrain(unit.id),
+    }
+  })
+  const build = BUILDING_LIST.map((building) => {
+    const campaignLocked = allowedBuildings && !allowedBuildings.includes(building.id)
+    return {
+      spec: building, kind: 'build', title: `Build ${building.name}`, description: building.description,
+      requirement: campaignLocked ? `Campaign Stage ${getUnlockStageForBuilding(building.id)}` : 'Forager worker',
+      blocked: campaignLocked
+        ? `Unlocks in Stage ${getUnlockStageForBuilding(building.id)}`
+        : hasForager ? null : 'No Forager available',
+      pressed: mode === `build:${building.id}`, activate: () => onBuild(building.id),
+    }
+  })
   const orders = ORDERS.map(([id, name, hotkey, description]) => ({
     spec: { id, shortName: name, hotkey }, kind: 'order', title: name, description,
     pressed: ['attack_move', 'rally'].includes(id) ? mode === id : undefined,

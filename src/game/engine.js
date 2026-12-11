@@ -28,12 +28,33 @@ import {
   getEpochForCamps,
 } from './constants.js'
 import { BotController } from './ai.js'
+import { buildMissionResources } from './campaign.js'
 
 export class GameEngine {
-  constructor({ factions, localFactionId, isAuthority = true, callbacks = {} }) {
+  constructor({ factions, localFactionId, isAuthority = true, callbacks = {}, scenario = null, difficulty = 'standard' }) {
     this.localFactionId = localFactionId
     this.isAuthority = isAuthority
     this.callbacks = callbacks
+    this.scenario = scenario
+    this.difficulty = difficulty === 'hard' ? 'hard' : 'standard'
+    this.waterPonds = scenario?.waterPonds || WATER_PONDS
+    this.allowedUnits = scenario?.allowedUnits ? new Set(scenario.allowedUnits) : null
+    this.allowedBuildings = scenario?.allowedBuildings ? new Set(scenario.allowedBuildings) : null
+    this.minimapPings = []
+    this.scenarioState = {
+      unitsTrained: {},
+      unitsLost: {},
+      structuresBuilt: {},
+      firedEvents: new Set(),
+      launchedWaves: new Set(),
+      announcedWaves: new Set(),
+      firstContact: false,
+      minHomeHpRatio: 1,
+      capturesBefore360: 0,
+      nextWave: null,
+      objectives: [],
+      bonusObjective: null,
+    }
     this.botController = new BotController()
 
     this.time = 0
@@ -47,24 +68,37 @@ export class GameEngine {
     this.dominationTimer = DOMINATION_COUNTDOWN_SECONDS
     this.lastAlarmWholeSecond = null
 
-    this.factions = factions.map((f, index) => ({
-      id: f.id,
-      slot: index,
-      name: f.name,
-      color: f.color,
-      isBot: Boolean(f.isBot),
-      clientId: f.clientId || null,
+    const startRes = scenario?.startingResources || {
       food: STARTING_FOOD,
       wood: STARTING_WOOD,
       stone: STARTING_STONE,
       amber: STARTING_AMBER,
-      campsCaptured: 0,
-      dinosSpawned: 0,
-      kills: 0,
-    }))
+    }
+    const hardBotMult = scenario && this.difficulty === 'hard' ? 1.3 : 1
 
-    this.camps = CAMP_LAYOUT.map((c) => {
-      const ownerFaction = c.cornerSlot !== null ? this.factions[c.cornerSlot] : null
+    this.factions = factions.map((f, index) => {
+      const m = f.isBot ? hardBotMult : 1
+      return {
+        id: f.id,
+        slot: index,
+        name: f.name,
+        color: f.color,
+        isBot: Boolean(f.isBot),
+        clientId: f.clientId || null,
+        food: Math.round(startRes.food * m),
+        wood: Math.round(startRes.wood * m),
+        stone: Math.round(startRes.stone * m),
+        amber: Math.round(startRes.amber * m),
+        campsCaptured: 0,
+        dinosSpawned: 0,
+        kills: 0,
+      }
+    })
+
+    const layoutSource = scenario?.camps || CAMP_LAYOUT
+    this.camps = layoutSource.map((c) => {
+      const slot = scenario ? c.ownerSlot : c.cornerSlot
+      const ownerFaction = slot !== null && slot !== undefined ? this.factions[slot] : null
       return {
         id: c.id,
         name: c.name,
@@ -83,33 +117,62 @@ export class GameEngine {
       }
     })
 
-    this.resources = generateResourceNodes()
+    this.resources = scenario
+      ? buildMissionResources(scenario.camps, this.waterPonds, scenario.extraResources || [])
+      : generateResourceNodes()
     this.buildings = [] // { id, factionId, type, x, y, hp, maxHp, progress (0..1), completed }
     this.units = []
     this.effects = []
 
-    // Spawn 2 starter Forager workers + 1 Velociraptor scout at each faction's corner Great Nest
+    // Spawn starting units per faction
     for (const faction of this.factions) {
-      const startCamp = this.camps[faction.slot]
-      if (startCamp) {
-        const dirX = startCamp.x < WORLD_WIDTH / 2 ? 1 : -1
-        const dirY = startCamp.y < WORLD_HEIGHT / 2 ? 1 : -1
-        const w1 = this._createUnit(faction.id, 'forager', startCamp.x + dirX * 64, startCamp.y - dirY * 18, false)
-        this._createUnit(faction.id, 'forager', startCamp.x - dirX * 18, startCamp.y + dirY * 64, false)
-        this._createUnit(faction.id, 'raptor', startCamp.x + dirX * 68, startCamp.y + dirY * 54, false)
-        // Put 1 starter Forager right to work on the nearest Food bush so harvesting is immediately visible
-        if (w1) {
-          const nearestFood = this.resources
-            .filter((r) => r.type === 'food' && r.amount > 0)
-            .sort((a, b) => Math.hypot(a.x - startCamp.x, a.y - startCamp.y) - Math.hypot(b.x - startCamp.x, b.y - startCamp.y))[0]
-          if (nearestFood) this.commandGather(faction.id, [w1.id], nearestFood.id)
-        }
+      const startCamp = this.camps.find((c) => c.ownerId === faction.id)
+      if (!startCamp) continue
+      const dirX = startCamp.x < WORLD_WIDTH / 2 ? 1 : -1
+      const dirY = startCamp.y < WORLD_HEIGHT / 2 ? 1 : -1
+      const unitList = scenario?.startingUnits?.[faction.id] || ['forager', 'forager', 'raptor']
+      let firstForager = null
+      unitList.forEach((uType, idx) => {
+        const ang = (idx / Math.max(1, unitList.length)) * Math.PI * 1.4 - 0.5
+        const r = 64 + (idx % 2) * 18
+        const ux = Math.max(40, Math.min(WORLD_WIDTH - 40, startCamp.x + Math.cos(ang) * r * dirX))
+        const uy = Math.max(40, Math.min(WORLD_HEIGHT - 40, startCamp.y + Math.sin(ang) * r * dirY))
+        const u = this._createUnit(faction.id, uType, ux, uy, false)
+        if (u && uType === 'forager' && !firstForager) firstForager = u
+      })
+      if (firstForager) {
+        const nearestFood = this.resources
+          .filter((r) => r.type === 'food' && r.amount > 0)
+          .sort((a, b) => Math.hypot(a.x - startCamp.x, a.y - startCamp.y) - Math.hypot(b.x - startCamp.x, b.y - startCamp.y))[0]
+        if (nearestFood) this.commandGather(faction.id, [firstForager.id], nearestFood.id)
+      }
+    }
+
+    // Optional pre-built starting buildings for campaign scenarios (e.g. Stage 4 & 5)
+    if (scenario?.startingBuildings?.length) {
+      for (const sb of scenario.startingBuildings) {
+        const home = this.camps.find((c) => c.ownerId === sb.factionId)
+        const spec = BUILDING_TYPES[sb.type]
+        if (!home || !spec) continue
+        this.buildings.push({
+          id: `b_${this.nextBuildingId++}`,
+          factionId: sb.factionId,
+          type: sb.type,
+          x: Math.round(home.x + (sb.dx || 120)),
+          y: Math.round(home.y + (sb.dy || -100)),
+          hp: spec.maxHp,
+          maxHp: spec.maxHp,
+          progress: 1,
+          completed: true,
+        })
       }
     }
 
     // Spawn roaming feral dinosaur guards at neutral camps
-    for (const layout of CAMP_LAYOUT) {
-      if (layout.cornerSlot !== null || !layout.feralGuards?.length) continue
+    for (const layout of layoutSource) {
+      const slot = scenario ? layout.ownerSlot : layout.cornerSlot
+      if (slot !== null && slot !== undefined) continue
+      if (!layout.feralGuards?.length) continue
       layout.feralGuards.forEach((type, idx) => {
         const ang = (idx / layout.feralGuards.length) * Math.PI * 2 + 0.6
         const gx = layout.x + Math.cos(ang) * 74
@@ -122,6 +185,10 @@ export class GameEngine {
           guard.patrolTimer = 1 + idx * 1.4
         }
       })
+    }
+
+    if (this.scenario) {
+      this._evaluateScenarioObjectives()
     }
   }
 
@@ -188,8 +255,16 @@ export class GameEngine {
     )
   }
 
+  isUnitAllowed(unitType) {
+    return !this.allowedUnits || this.allowedUnits.has(unitType)
+  }
+
+  isBuildingAllowed(buildingType) {
+    return !this.allowedBuildings || this.allowedBuildings.has(buildingType)
+  }
+
   isInsideWater(x, y, margin = 8) {
-    for (const p of WATER_PONDS) {
+    for (const p of this.waterPonds) {
       const nx = (x - p.x) / (p.rx + margin)
       const ny = (y - p.y) / (p.ry + margin)
       if (nx * nx + ny * ny <= 1) return true
@@ -220,6 +295,7 @@ export class GameEngine {
 
   placeBuilding(factionId, buildingType, x, y, builderUnitId = null) {
     if (this.matchOver) return null
+    if (factionId === this.localFactionId && !this.isBuildingAllowed(buildingType)) return null
     const faction = this.getFaction(factionId)
     const spec = BUILDING_TYPES[buildingType]
     if (!faction || !spec) return null
@@ -310,12 +386,16 @@ export class GameEngine {
     if (countAsSpawned) {
       const faction = this.getFaction(factionId)
       if (faction && factionId !== WILD_FACTION_ID) faction.dinosSpawned += 1
+      if (factionId === this.localFactionId) {
+        this.scenarioState.unitsTrained[type] = (this.scenarioState.unitsTrained[type] || 0) + 1
+      }
     }
     return unit
   }
 
   queueUnit(factionId, unitType, campId) {
     if (this.matchOver) return false
+    if (factionId === this.localFactionId && !this.isUnitAllowed(unitType)) return false
     const faction = this.getFaction(factionId)
     const spec = UNIT_TYPES[unitType]
     if (!faction || !spec || factionId === WILD_FACTION_ID) return false
@@ -685,6 +765,9 @@ export class GameEngine {
             if (b.progress >= 1 && !b.completed) {
               b.completed = true
               b.hp = b.maxHp
+              if (b.factionId === this.localFactionId) {
+                this.scenarioState.structuresBuilt[b.type] = (this.scenarioState.structuresBuilt[b.type] || 0) + 1
+              }
               unit.orderType = null
               unit.hasOrder = false
               unit.buildTargetId = null
@@ -1008,41 +1091,46 @@ export class GameEngine {
       }
     }
 
-    // 8. 80% Camp Domination Win Condition (15-second countdown)
-    const requiredCamps = Math.ceil(this.camps.length * DOMINATION_THRESHOLD)
-    let leaderId = null
-    for (const faction of this.factions) {
-      const owned = this.camps.filter((c) => c.ownerId === faction.id).length
-      if (owned >= requiredCamps) {
-        leaderId = faction.id
-        break
+    // 8. 80% Nest Domination Win Condition (standard modes + Stage 6)
+    const runDomination = !this.scenario || this.scenario.objectives.some((o) => o.type === 'domination')
+    if (runDomination) {
+      const requiredCamps = Math.ceil(this.camps.length * DOMINATION_THRESHOLD)
+      let leaderId = null
+      for (const faction of this.factions) {
+        const owned = this.camps.filter((c) => c.ownerId === faction.id).length
+        if (owned >= requiredCamps) {
+          leaderId = faction.id
+          break
+        }
       }
-    }
 
-    if (leaderId) {
-      if (this.dominationFactionId !== leaderId) {
-        this.dominationFactionId = leaderId
-        this.dominationTimer = DOMINATION_COUNTDOWN_SECONDS
-        this.lastAlarmWholeSecond = Math.ceil(this.dominationTimer)
-        this.callbacks.onDominationAlarm?.(this.lastAlarmWholeSecond, leaderId)
+      if (leaderId) {
+        if (this.dominationFactionId !== leaderId) {
+          this.dominationFactionId = leaderId
+          this.dominationTimer = DOMINATION_COUNTDOWN_SECONDS
+          this.lastAlarmWholeSecond = Math.ceil(this.dominationTimer)
+          this.callbacks.onDominationAlarm?.(this.lastAlarmWholeSecond, leaderId)
+        } else {
+          this.dominationTimer = Math.max(0, this.dominationTimer - dt)
+          const whole = Math.ceil(this.dominationTimer)
+          if (whole > 0 && whole !== this.lastAlarmWholeSecond) {
+            this.lastAlarmWholeSecond = whole
+            this.callbacks.onDominationAlarm?.(whole, leaderId)
+          }
+          if (this.dominationTimer <= 0 && this.isAuthority) {
+            this._endMatch(leaderId, '80% Nest Domination')
+          }
+        }
       } else {
-        this.dominationTimer = Math.max(0, this.dominationTimer - dt)
-        const whole = Math.ceil(this.dominationTimer)
-        if (whole > 0 && whole !== this.lastAlarmWholeSecond) {
-          this.lastAlarmWholeSecond = whole
-          this.callbacks.onDominationAlarm?.(whole, leaderId)
-        }
-        if (this.dominationTimer <= 0 && this.isAuthority) {
-          this._endMatch(leaderId, '80% Territory Domination')
-        }
+        this.dominationFactionId = null
+        this.dominationTimer = DOMINATION_COUNTDOWN_SECONDS
+        this.lastAlarmWholeSecond = null
       }
-    } else {
-      this.dominationFactionId = null
-      this.dominationTimer = DOMINATION_COUNTDOWN_SECONDS
-      this.lastAlarmWholeSecond = null
     }
 
-    if (this.isAuthority && !this.matchOver) {
+    if (this.scenario) {
+      this._stepScenario()
+    } else if (this.isAuthority && !this.matchOver) {
       const alive = this.factions.filter((f) => {
         const hasCamp = this.camps.some((c) => c.ownerId === f.id)
         const hasUnit = this.units.some((u) => u.factionId === f.id)
@@ -1054,22 +1142,298 @@ export class GameEngine {
     }
   }
 
+  _stepScenario() {
+    const s = this.scenario
+    const st = this.scenarioState
+    const me = this.localFactionId
+
+    // Prune expired minimap pings
+    if (this.minimapPings.length > 0) {
+      this.minimapPings = this.minimapPings.filter((p) => p.until > this.time)
+    }
+
+    // Track home nest minimum HP ratio (e.g. Stage 4 bonus)
+    const homeNest = this.camps.find((c) => c.id === 'home_p0')
+    if (homeNest) {
+      const ratio = homeNest.ownerId === me ? homeNest.hp / homeNest.maxHp : 0
+      if (ratio < st.minHomeHpRatio) st.minHomeHpRatio = ratio
+    }
+
+    // Detect first enemy contact for advisor events
+    if (!st.firstContact) {
+      const myUnits = this.units.filter((u) => u.factionId === me)
+      const foeUnits = this.units.filter((u) => u.factionId !== me && u.factionId !== WILD_FACTION_ID)
+      for (const u of myUnits) {
+        if (foeUnits.some((f) => Math.hypot(f.x - u.x, f.y - u.y) < 340)) {
+          st.firstContact = true
+          break
+        }
+      }
+    }
+
+    // Process scenario advisor events, gifts, and reinforcements
+    const myCampCount = this.camps.filter((c) => c.ownerId === me).length
+    for (const ev of s.events || []) {
+      if (st.firedEvents.has(ev.id)) continue
+      let triggered = false
+      if (ev.trigger === 'time' && this.time >= ev.at) triggered = true
+      else if (ev.trigger === 'ownCamps' && myCampCount >= ev.count) triggered = true
+      else if (ev.trigger === 'firstContact' && st.firstContact) triggered = true
+      else if (ev.trigger === 'buildStructure' && (st.structuresBuilt[ev.buildingType] || 0) >= 1) triggered = true
+      else if (ev.trigger === 'trainUnit' && (st.unitsTrained[ev.unitType] || 0) >= 1) triggered = true
+      if (!triggered) continue
+
+      st.firedEvents.add(ev.id)
+      if (ev.reward) {
+        const fac = this.getFaction(me)
+        if (fac) {
+          for (const k of ['food', 'wood', 'stone', 'amber']) {
+            if (ev.reward[k]) fac[k] += ev.reward[k]
+          }
+        }
+      }
+      if (ev.spawnUnits?.length) {
+        const anchor = this.camps.find((c) => c.ownerId === me) || homeNest
+        if (anchor) {
+          ev.spawnUnits.forEach((uType, idx) => {
+            const ang = (idx / ev.spawnUnits.length) * Math.PI * 2
+            this._createUnit(me, uType, anchor.x + Math.cos(ang) * 78, anchor.y + Math.sin(ang) * 78, false)
+          })
+          this.minimapPings.push({ x: anchor.x, y: anchor.y, color: '#22c55e', label: 'Reinforcements', createdAt: this.time, until: this.time + 7 })
+        }
+      }
+      if (ev.text) this.callbacks.onAdvisor?.(ev.text)
+    }
+
+    // Process timed attack waves (with pre-warning minimap ping + live HUD countdown)
+    let nextWave = null
+    for (const wave of s.attackWaves || []) {
+      if (st.launchedWaves.has(wave.id)) continue
+      const remaining = wave.at - this.time
+      const spawnCamp = this.camps.find((c) => c.id === wave.spawnCampId) || this.camps.find((c) => c.ownerId === wave.factionId)
+      const targetCamp = this.camps.find((c) => c.id === wave.targetCampId) || this.camps.find((c) => c.ownerId === me)
+
+      if (remaining > 0) {
+        if (!nextWave || remaining < nextWave.remaining) {
+          nextWave = {
+            id: wave.id,
+            remaining,
+            x: spawnCamp?.x ?? WORLD_WIDTH / 2,
+            y: spawnCamp?.y ?? 200,
+          }
+        }
+        // Ping 8 seconds before launch so player can reposition defenders
+        if (remaining <= 8 && !st.announcedWaves.has(wave.id) && spawnCamp) {
+          st.announcedWaves.add(wave.id)
+          this.minimapPings.push({
+            x: spawnCamp.x,
+            y: spawnCamp.y,
+            color: '#ef4444',
+            label: 'Incoming Wave',
+            createdAt: this.time,
+            until: this.time + 9,
+          })
+          this.callbacks.onAdvisor?.('Scouts report an enemy wave massing — check the red ping on the Valley Map!')
+        }
+        continue
+      }
+
+      // Launch the attack wave
+      st.launchedWaves.add(wave.id)
+      if (!spawnCamp || !targetCamp) continue
+      const unitList = this.difficulty === 'hard' && wave.hardExtra ? [...wave.units, ...wave.hardExtra] : wave.units
+      const spawnedIds = []
+      unitList.forEach((uType, idx) => {
+        const ang = (idx / Math.max(1, unitList.length)) * Math.PI * 2
+        const ux = Math.max(40, Math.min(WORLD_WIDTH - 40, spawnCamp.x + Math.cos(ang) * 72))
+        const uy = Math.max(40, Math.min(WORLD_HEIGHT - 40, spawnCamp.y + Math.sin(ang) * 72))
+        const u = this._createUnit(wave.factionId, uType, ux, uy, false)
+        if (u) spawnedIds.push(u.id)
+      })
+      if (spawnedIds.length > 0) {
+        this.commandMoveOrAttack(wave.factionId, spawnedIds, targetCamp.x, targetCamp.y, null, targetCamp.id, 'attack_move')
+      }
+      this.minimapPings.push({
+        x: spawnCamp.x,
+        y: spawnCamp.y,
+        color: '#ef4444',
+        label: 'Attack Wave',
+        createdAt: this.time,
+        until: this.time + 8,
+      })
+      if (wave.announce) this.callbacks.onAdvisor?.(wave.announce)
+    }
+    st.nextWave = nextWave
+
+    this._evaluateScenarioObjectives()
+
+    if (!this.isAuthority || this.matchOver) return
+
+    // Check victory for non-domination scenarios
+    const hasDominationObj = s.objectives.some((o) => o.type === 'domination')
+    if (!hasDominationObj && st.objectives.length > 0 && st.objectives.every((o) => o.done)) {
+      this._endMatch(me, 'Mission Accomplished')
+      return
+    }
+
+    // Check defeat (lost all nests & units, or lost home nest during an active holdout)
+    const activeHoldout = st.objectives.some((o) => o.type === 'surviveSeconds' && !o.done)
+    if (activeHoldout && homeNest && homeNest.ownerId !== me) {
+      const foe = this.factions.find((f) => f.id !== me)
+      this._endMatch(foe?.id || 'bot_1', 'Redrock Bastion Fell')
+      return
+    }
+    const myUnitsAlive = this.units.some((u) => u.factionId === me)
+    if (myCampCount === 0 && !myUnitsAlive) {
+      const foe = this.factions.find((f) => f.id !== me)
+      this._endMatch(foe?.id || 'bot_1', 'Your Clan Was Defeated')
+      return
+    }
+    if (hasDominationObj) {
+      const aliveFoes = this.factions.filter(
+        (f) => f.id !== me && (this.camps.some((c) => c.ownerId === f.id) || this.units.some((u) => u.factionId === f.id)),
+      )
+      if (aliveFoes.length === 0) {
+        this._endMatch(me, 'Total Extinction of Rivals')
+      }
+    }
+  }
+
+  _evaluateScenarioObjectives() {
+    const s = this.scenario
+    const st = this.scenarioState
+    const me = this.localFactionId
+    const myCamps = this.camps.filter((c) => c.ownerId === me).length
+
+    const evalOne = (obj) => {
+      if (!obj) return null
+      let done = false
+      let progressText = ''
+      switch (obj.type) {
+        case 'trainUnit': {
+          const cur = st.unitsTrained[obj.unitType] || 0
+          done = cur >= obj.target
+          progressText = `${Math.min(cur, obj.target)}/${obj.target}`
+          break
+        }
+        case 'buildStructure': {
+          const cur = Math.max(
+            st.structuresBuilt[obj.buildingType] || 0,
+            this.buildings.filter((b) => b.factionId === me && b.type === obj.buildingType && b.completed).length,
+          )
+          done = cur >= obj.target
+          progressText = `${Math.min(cur, obj.target)}/${obj.target}`
+          break
+        }
+        case 'ownCamps': {
+          done = myCamps >= obj.target
+          progressText = `${myCamps}/${obj.target}`
+          break
+        }
+        case 'captureCamp': {
+          const c = this.camps.find((x) => x.id === obj.campId)
+          done = Boolean(c && c.ownerId === me)
+          progressText = done ? 'Secured' : 'Hostile'
+          break
+        }
+        case 'surviveSeconds': {
+          const cur = Math.min(obj.target, Math.floor(this.time))
+          done = this.time >= obj.target
+          const rem = Math.max(0, Math.ceil(obj.target - this.time))
+          progressText = done ? 'Complete' : `${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, '0')} left`
+          break
+        }
+        case 'defeatFaction': {
+          const foeCamps = this.camps.filter((c) => c.ownerId === obj.factionId).length
+          done = foeCamps === 0
+          progressText = done ? 'Defeated' : `${foeCamps} Nests left`
+          break
+        }
+        case 'domination': {
+          const req = Math.ceil(this.camps.length * DOMINATION_THRESHOLD)
+          done = this.matchOver && this.winnerFactionId === me
+          progressText = `${myCamps}/${req} Nests`
+          break
+        }
+        case 'noUnitLost': {
+          const lost = st.unitsLost[obj.unitType] || 0
+          done = lost === 0
+          progressText = done ? '0 lost' : `${lost} lost`
+          break
+        }
+        case 'winUnderTime': {
+          done = this.time <= obj.seconds
+          const rem = Math.max(0, Math.ceil(obj.seconds - this.time))
+          progressText = done ? `${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, '0')} left` : 'Expired'
+          break
+        }
+        case 'homeNestMinHp': {
+          const pct = Math.round(st.minHomeHpRatio * 100)
+          done = st.minHomeHpRatio >= obj.ratio
+          progressText = `Min ${pct}%`
+          break
+        }
+        case 'captureBefore': {
+          done = st.capturesBefore360 >= obj.count
+          progressText = `${Math.min(st.capturesBefore360, obj.count)}/${obj.count}`
+          break
+        }
+        default:
+          break
+      }
+      return { ...obj, done, progressText }
+    }
+
+    st.objectives = (s.objectives || []).map(evalOne)
+    st.bonusObjective = s.bonusObjective ? evalOne(s.bonusObjective) : null
+  }
+
   _stepUnitPosition(unit, vx, vy, spec, dt, moving = true) {
     let nextX = Math.max(26, Math.min(WORLD_WIDTH - 26, unit.x + vx * dt))
     let nextY = Math.max(26, Math.min(WORLD_HEIGHT - 26, unit.y + vy * dt))
 
-    // Ground units steer cleanly around water ponds; flying Pteranodons ignore all terrain/water!
+    // Ground units glide tangentially around water ponds; flying Pteranodons soar right over!
     if (!spec.isFlying) {
-      for (const p of WATER_PONDS) {
-        const rx = p.rx + spec.radius * 0.7
-        const ry = p.ry + spec.radius * 0.7
+      for (const p of this.waterPonds) {
+        const rx = p.rx + spec.radius * 0.85
+        const ry = p.ry + spec.radius * 0.85
         const dx = nextX - p.x
         const dy = nextY - p.y
         const norm = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry)
         if (norm < 1 && norm > 0.0001) {
-          const scale = 1 / Math.sqrt(norm)
-          nextX = p.x + dx * scale
-          nextY = p.y + dy * scale
+          // Outward ellipse normal
+          const nx = dx / (rx * rx)
+          const ny = dy / (ry * ry)
+          const nLen = Math.hypot(nx, ny) || 1
+          const ux = nx / nLen
+          const uy = ny / nLen
+          // Two tangents around the shoreline; pick the one pointing closer to our destination
+          const tx1 = -uy
+          const ty1 = ux
+          const tx2 = uy
+          const ty2 = -ux
+          const goalX = unit.hasOrder && unit.targetX != null ? unit.targetX - unit.x : vx
+          const goalY = unit.hasOrder && unit.targetY != null ? unit.targetY - unit.y : vy
+          const dot1 = tx1 * goalX + ty1 * goalY
+          const dot2 = tx2 * goalX + ty2 * goalY
+          const tx = dot1 >= dot2 ? tx1 : tx2
+          const ty = dot1 >= dot2 ? ty1 : ty2
+          const speed = Math.max(Math.hypot(vx, vy), spec.speed * 0.85)
+          const slideX = unit.x + tx * speed * dt
+          const slideY = unit.y + ty * speed * dt
+          const sdx = slideX - p.x
+          const sdy = slideY - p.y
+          const sNorm = (sdx * sdx) / (rx * rx) + (sdy * sdy) / (ry * ry)
+          if (sNorm < 1 && sNorm > 0.0001) {
+            const push = 1.015 / Math.sqrt(sNorm)
+            nextX = p.x + sdx * push
+            nextY = p.y + sdy * push
+          } else {
+            nextX = slideX
+            nextY = slideY
+          }
+          nextX = Math.max(26, Math.min(WORLD_WIDTH - 26, nextX))
+          nextY = Math.max(26, Math.min(WORLD_HEIGHT - 26, nextY))
         }
       }
     }
@@ -1157,6 +1521,9 @@ export class GameEngine {
         atkFaction.food += target.factionId === WILD_FACTION_ID ? 20 : 10
       }
       const targetFaction = this.getFaction(target.factionId)
+      if (target.factionId === this.localFactionId) {
+        this.scenarioState.unitsLost[target.type] = (this.scenarioState.unitsLost[target.type] || 0) + 1
+      }
       this.effects.push({
         type: 'death',
         x: target.x,
@@ -1182,6 +1549,9 @@ export class GameEngine {
 
     const faction = this.getFaction(newOwnerId)
     if (faction && newOwnerId !== WILD_FACTION_ID) faction.campsCaptured += 1
+    if (newOwnerId === this.localFactionId && this.time <= 360) {
+      this.scenarioState.capturesBefore360 += 1
+    }
 
     this.effects.push({
       type: 'capture',
@@ -1471,12 +1841,25 @@ export class GameEngine {
 
     return {
       time: this.time,
+      totalCamps,
       factions: factionStats,
       dominationFactionId: this.dominationFactionId,
       dominationTimer: this.dominationTimer,
       matchOver: this.matchOver,
       winnerFactionId: this.winnerFactionId,
       winReason: this.winReason,
+      scenario: this.scenario
+        ? {
+            id: this.scenario.id,
+            stage: this.scenario.stage,
+            title: this.scenario.title,
+            parTime: this.scenario.parTime,
+            difficulty: this.difficulty,
+            objectives: this.scenarioState.objectives,
+            bonusObjective: this.scenarioState.bonusObjective,
+            nextWave: this.scenarioState.nextWave,
+          }
+        : null,
     }
   }
 }

@@ -18,6 +18,25 @@ export class BotController {
   }
 
   update(engine, dt) {
+    const profile = engine.scenario?.aiProfile
+    const isHard = engine.difficulty === 'hard'
+    const baseInterval = profile?.thinkInterval ?? 0.95
+    const interval = isHard ? Math.max(0.6, baseInterval * 0.78) : baseInterval
+
+    // Apply subtle economy boost on Hard or tuned pace for early campaign missions
+    if (profile) {
+      const mult = (profile.econMult ?? 1) * (isHard ? 1.28 : 1)
+      if (mult !== 1) {
+        const bonus = (mult - 1) * 4.5 * dt
+        for (const f of engine.factions) {
+          if (!f.isBot) continue
+          f.food = Math.max(0, f.food + bonus)
+          f.wood = Math.max(0, f.wood + bonus * 0.8)
+          f.amber = Math.max(0, f.amber + bonus * 0.7)
+        }
+      }
+    }
+
     for (const faction of engine.factions) {
       if (!faction.isBot) continue
       const prev = this.timers.get(faction.id) ?? (0.5 + Math.random() * 0.6)
@@ -26,12 +45,15 @@ export class BotController {
         this.timers.set(faction.id, next)
         continue
       }
-      this.timers.set(faction.id, 0.85 + Math.random() * 0.45)
+      this.timers.set(faction.id, interval + Math.random() * 0.35)
       this.thinkForFaction(engine, faction)
     }
   }
 
   thinkForFaction(engine, faction) {
+    const profile = engine.scenario?.aiProfile
+    const isHard = engine.difficulty === 'hard'
+    const maxArmyCap = profile?.maxArmy ? Math.round(profile.maxArmy * (isHard ? 1.35 : 1)) : 30
     const ownedCamps = engine.camps.filter((c) => c.ownerId === faction.id)
     const myUnits = engine.units.filter((u) => u.factionId === faction.id)
     const myWorkers = myUnits.filter((u) => u.type === 'forager')
@@ -43,19 +65,21 @@ export class BotController {
     // 1. Assign idle Foragers to gather Food, Wood, or Stone
     if (ownedCamps.length > 0) {
       this.manageWorkers(engine, faction, ownedCamps[0], myWorkers)
-      this.tryConstructTechBuildings(engine, faction, ownedCamps[0], myWorkers)
+      if (!profile || profile.allowBuildings !== false) {
+        this.tryConstructTechBuildings(engine, faction, ownedCamps[0], myWorkers)
+      }
     }
 
     const leader = this.findThreatLeader(engine, faction.id)
     const urgentDominationThreat =
       leader &&
       (leader.campCount >= Math.ceil(engine.camps.length * DOMINATION_THRESHOLD) ||
-        leader.campCount >= 6)
+        leader.campCount >= Math.max(5, Math.floor(engine.camps.length * 0.6)))
 
     // 2. Train Foragers & combat dinosaurs (respecting tech tree unlocks!)
     const supplyCap = engine.getFactionSupplyCap(faction.id)
     const supplyUsed = engine.getFactionSupplyUsed(faction.id)
-    if (ownedCamps.length > 0 && supplyUsed < Math.min(30, supplyCap)) {
+    if (ownedCamps.length > 0 && supplyUsed < Math.min(30, supplyCap) && myArmy.length < maxArmyCap) {
       this.tryQueueUnit(engine, faction, ownedCamps, myWorkers, myArmy, urgentDominationThreat)
     }
 

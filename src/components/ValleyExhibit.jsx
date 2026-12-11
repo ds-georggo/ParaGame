@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ModelSwitch } from './ModelSwitch'
 import { UNIT_LIST } from '../game/constants'
+import { getCampaignUnlockedUnits } from '../game/campaign'
 import { SPECIMENS } from '../game/specimens'
 
 export function ValleyExhibit({ modelLooks, onModelLook }) {
@@ -125,7 +126,10 @@ export function ValleyExhibit({ modelLooks, onModelLook }) {
       </div>
       {study && (
         <figcaption>
-          <span>Field specimen · {SPECIMENS[species].plate}</span>
+          <span>
+            Field specimen · {SPECIMENS[species].plate}{' '}
+            {getCampaignUnlockedUnits().has(species) && <em className="unlocked-pill">Unlocked</em>}
+          </span>
           <div className="specimen-options">
             <label>Species <select value={species} onChange={(e) => setSpecies(e.target.value)}>
               {UNIT_LIST.map((unit) => <option key={unit.id} value={unit.id}>{unit.name}</option>)}

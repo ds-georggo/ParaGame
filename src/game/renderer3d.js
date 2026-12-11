@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { DinoModels } from './dinoModels.js'
+import { BIOMES } from './campaign.js'
 import { lobbyHerdTracks, lobbyPose } from './lobbyHerd.js'
 import { PTERANODON_ALTITUDE, SPECIMENS, UNIT_VISUAL_SCALE } from './specimens.js'
 import {
@@ -79,11 +80,12 @@ function injectFow(shader) {
         vec2 fuv = vFowWorld.xz / fowWorld;
         bool outside = fuv.x < 0.0 || fuv.x > 1.0 || fuv.y < 0.0 || fuv.y > 1.0;
         float fa = texture2D(fowMap, vec2(clamp(fuv.x, 0.0, 1.0), 1.0 - clamp(fuv.y, 0.0, 1.0))).a;
-        if (outside) fa = 0.3;
+        if (outside) fa = 0.35;
         vec3 c = gl_FragColor.rgb;
         float lum = dot(c, vec3(0.299, 0.587, 0.114));
-        vec3 dimmed = mix(c, vec3(lum) * 0.62, smoothstep(0.05, 0.5, fa) * 0.75);
-        gl_FragColor.rgb = mix(dimmed, vec3(0.05, 0.055, 0.04), smoothstep(0.55, 0.96, fa));
+        vec3 twilight = mix(c * 0.55, vec3(lum * 0.44, lum * 0.48, lum * 0.42), 0.72);
+        vec3 dimmed = mix(c, twilight, smoothstep(0.03, 0.52, fa));
+        gl_FragColor.rgb = mix(dimmed, vec3(0.075, 0.088, 0.072), smoothstep(0.46, 0.98, fa));
       }`,
     )
 }
@@ -254,7 +256,7 @@ function makeBlobShadowTexture() {
 }
 
 // High-resolution painted ground (no baked props; real 3D props are placed on top)
-function createGroundTexture(seed) {
+function createGroundTexture(seed, { biome = null, camps = null, waterPonds = null } = {}) {
   const S = 4096 / W
   const canvas = document.createElement('canvas')
   canvas.width = 4096
@@ -263,29 +265,36 @@ function createGroundTexture(seed) {
   ctx.scale(S, S)
   const rand = mulberry32(seed)
 
-  ctx.fillStyle = '#69804b'
+  ctx.fillStyle = biome?.groundMid || '#69804b'
   ctx.fillRect(0, 0, W, H)
 
-  const patches = [
-    ['rgba(149, 163, 91, ', 0.42],
-    ['rgba(56, 98, 68, ', 0.46],
-    ['rgba(175, 139, 85, ', 0.38],
-    ['rgba(104, 132, 78, ', 0.38],
-  ]
+  const patches = biome
+    ? [
+        [biome.patchLight, 'rgba(0,0,0,0)'],
+        [biome.patchDark, 'rgba(0,0,0,0)'],
+        [biome.patchDirt, 'rgba(0,0,0,0)'],
+      ]
+    : [
+        ['rgba(149, 163, 91, 0.42)', 'rgba(149, 163, 91, 0)'],
+        ['rgba(56, 98, 68, 0.46)', 'rgba(56, 98, 68, 0)'],
+        ['rgba(175, 139, 85, 0.38)', 'rgba(175, 139, 85, 0)'],
+        ['rgba(104, 132, 78, 0.38)', 'rgba(104, 132, 78, 0)'],
+      ]
   for (let i = 0; i < 260; i++) {
     const x = rand() * W
     const y = rand() * H
     const r = 90 + rand() * 300
-    const [col, a] = patches[Math.floor(rand() * patches.length)]
+    const [col0, col1] = patches[Math.floor(rand() * patches.length)]
     const g = ctx.createRadialGradient(x, y, 0, x, y, r)
-    g.addColorStop(0, `${col}${a})`)
-    g.addColorStop(1, `${col}0)`)
+    g.addColorStop(0, col0)
+    g.addColorStop(1, col1)
     ctx.fillStyle = g
     ctx.fillRect(x - r, y - r, r * 2, r * 2)
   }
 
   // Mud banks & sandy shores around ponds
-  for (const p of WATER_PONDS) {
+  const activePonds = waterPonds || WATER_PONDS
+  for (const p of activePonds) {
     ctx.save()
     ctx.translate(p.x, p.y)
     ctx.scale(1, p.ry / p.rx)
@@ -305,9 +314,15 @@ function createGroundTexture(seed) {
   const wear = mulberry32(seed ^ 0x751a)
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
-  for (const [ai, bi] of TRAIL_PAIRS) {
-    const a = CAMP_LAYOUT[ai]
-    const b = CAMP_LAYOUT[bi]
+  const activeCamps = camps && camps.length >= 2 ? camps : CAMP_LAYOUT
+  const pairs =
+    camps && camps.length >= 2 && camps.length !== CAMP_LAYOUT.length
+      ? activeCamps.slice(0, -1).map((_, idx) => [idx, idx + 1])
+      : TRAIL_PAIRS
+  for (const [ai, bi] of pairs) {
+    const a = activeCamps[ai]
+    const b = activeCamps[bi]
+    if (!a || !b) continue
     const len = Math.hypot(b.x - a.x, b.y - a.y)
     const nx = -(b.y - a.y) / len
     const ny = (b.x - a.x) / len
@@ -1358,9 +1373,10 @@ function createBaseRenderer(canvas) {
   return renderer
 }
 
-function buildWorld(renderer, { camps, resources, seed }) {
+function buildWorld(renderer, { camps, resources, seed, biome = null, waterPonds = null }) {
+  const activePonds = waterPonds || WATER_PONDS
   const scene = new THREE.Scene()
-  scene.fog = new THREE.Fog('#c6d8c2', 2200, 5800)
+  scene.fog = new THREE.Fog(biome?.fogColor || '#c6d8c2', 2200, 5800)
   const disposables = []
 
   // Sky dome gradient
@@ -1369,7 +1385,10 @@ function buildWorld(renderer, { camps, resources, seed }) {
     new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
-      uniforms: { top: { value: new THREE.Color('#5f9fd6') }, horizon: { value: new THREE.Color('#d6e6d8') } },
+      uniforms: {
+        top: { value: new THREE.Color(biome?.skyTop || '#5f9fd6') },
+        horizon: { value: new THREE.Color(biome?.skyHorizon || '#d6e6d8') },
+      },
       vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader:
         'uniform vec3 top; uniform vec3 horizon; varying vec3 vP; void main(){ float t = smoothstep(-0.05, 0.55, vP.y); gl_FragColor = vec4(mix(horizon, top, t), 1.0); }',
@@ -1385,8 +1404,8 @@ function buildWorld(renderer, { camps, resources, seed }) {
   pmrem.dispose()
   disposables.push(envTex)
 
-  scene.add(new THREE.HemisphereLight('#e4f2ff', '#546832', 0.86))
-  const sun = new THREE.DirectionalLight('#fff2d6', 2.55)
+  scene.add(new THREE.HemisphereLight(biome?.hemiSky || '#e4f2ff', biome?.hemiGround || '#546832', 0.86))
+  const sun = new THREE.DirectionalLight(biome?.sunColor || '#fff2d6', biome?.sunIntensity || 2.55)
   sun.castShadow = true
   const maxTex = renderer.capabilities.maxTextureSize
   const shadowSize = maxTex >= 4096 ? 4096 : 2048
@@ -1399,7 +1418,7 @@ function buildWorld(renderer, { camps, resources, seed }) {
   scene.add(sun.target)
 
   // Ground with high-frequency detail + procedural micro-normal relief in fragment shader
-  const { tex: groundTex, trailPoints } = createGroundTexture(seed)
+  const { tex: groundTex, trailPoints } = createGroundTexture(seed, { biome, camps, waterPonds: activePonds })
   groundTex.anisotropy = renderer.capabilities.getMaxAnisotropy()
   const detailTex = createDetailTexture()
   detailTex.anisotropy = renderer.capabilities.getMaxAnisotropy()
@@ -1441,9 +1460,9 @@ function buildWorld(renderer, { camps, resources, seed }) {
   hillGeo.translate(W / 2, 0, H / 2)
   const hp = hillGeo.attributes.position
   const hillColors = new Float32Array(hp.count * 3)
-  const cGrass = new THREE.Color('#5b7934')
-  const cDry = new THREE.Color('#7f7a4c')
-  const cRock = new THREE.Color('#8c8677')
+  const cGrass = new THREE.Color(biome?.hillGrass || '#5b7934')
+  const cDry = new THREE.Color(biome?.hillDry || '#7f7a4c')
+  const cRock = new THREE.Color(biome?.hillRock || '#8c8677')
   const tmp = new THREE.Color()
   for (let i = 0; i < hp.count; i++) {
     const x = hp.getX(i)
@@ -1462,11 +1481,11 @@ function buildWorld(renderer, { camps, resources, seed }) {
   hills.receiveShadow = true
   scene.add(hills)
 
-  // Water ponds
-  const waterMat = fowify(new THREE.MeshStandardMaterial({ color: '#3b8a88', roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.9 }))
-  const deepMat = fowify(new THREE.MeshStandardMaterial({ color: '#24625f', roughness: 0.1 }))
+  // Water ponds (tinted to active biome)
+  const waterMat = fowify(new THREE.MeshStandardMaterial({ color: biome?.waterSurface || '#3b8a88', roughness: 0.06, metalness: 0.1, transparent: true, opacity: 0.9 }))
+  const deepMat = fowify(new THREE.MeshStandardMaterial({ color: biome?.waterDeep || '#24625f', roughness: 0.1 }))
   const waterMeshes = []
-  for (const p of WATER_PONDS) {
+  for (const p of activePonds) {
     const deep = new THREE.Mesh(new THREE.CircleGeometry(1, 48), deepMat)
     deep.rotation.x = -Math.PI / 2
     deep.scale.set(p.rx * 0.7, p.ry * 0.7, 1)
@@ -1485,7 +1504,7 @@ function buildWorld(renderer, { camps, resources, seed }) {
   const rand = mulberry32(seed + 7)
   const blocked = (x, z, margin = 0) => {
     for (const c of camps) if (Math.hypot(c.x - x, c.y - z) < 190 + margin) return true
-    for (const p of WATER_PONDS) {
+    for (const p of activePonds) {
       const nx = (x - p.x) / (p.rx + 45 + margin)
       const nz = (z - p.y) / (p.ry + 45 + margin)
       if (nx * nx + nz * nz < 1) return true
@@ -1653,7 +1672,14 @@ export class Renderer3D {
     this.fog = fog
     this.models = new DinoModels(onModelStatus, fowify)
     this.renderer = createBaseRenderer(canvas)
-    const world = buildWorld(this.renderer, { camps: engine.camps, resources: engine.resources, seed })
+    const biome = engine.scenario?.biomeId ? BIOMES[engine.scenario.biomeId] : null
+    const world = buildWorld(this.renderer, {
+      camps: engine.camps,
+      resources: engine.resources,
+      seed,
+      biome,
+      waterPonds: engine.waterPonds,
+    })
     Object.assign(this, world)
 
     this.camera = new THREE.PerspectiveCamera(36, 16 / 9, 10, 12000)
