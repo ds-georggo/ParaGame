@@ -1401,6 +1401,25 @@ input {
 .campaign-card {
   padding-bottom: clamp(12px, calc(16 * var(--lu)), 22px);
 }
+.camp-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: clamp(7px, calc(9 * var(--lu)), 12px) clamp(14px, calc(18 * var(--lu)), 24px);
+  border-radius: 5px 2px;
+  border: 1px solid #a68c60;
+  background: linear-gradient(160deg, #3c4236, #2b3027);
+  color: #f6ead1;
+  font: 650 clamp(12px, calc(13.5 * var(--lu)), 16px)/1.2 "Segoe UI", system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+.camp-back-btn:hover {
+  border-color: #f3c478;
+  background: linear-gradient(160deg, #4b5242, #343a2e);
+  color: #fff6e0;
+}
 .camp-subline {
   font-size: clamp(11px, calc(12.5 * var(--lu)), 15px);
   color: #d7c7a7;

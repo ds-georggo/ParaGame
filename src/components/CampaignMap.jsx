@@ -65,8 +65,8 @@ export function CampaignMap({ playerName, playerColor, initialMissionId, onLaunc
               </div>
             </div>
           </div>
-          <button type="button" className="wood-btn" onClick={onBack}>
-            ← Back to Lobby
+          <button type="button" className="camp-back-btn" onClick={onBack}>
+            <span aria-hidden="true">←</span> Back to Lobby
           </button>
         </header>
 
