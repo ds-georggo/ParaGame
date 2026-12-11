@@ -13,7 +13,7 @@ import {
 } from '../game/constants'
 import { GameEngine } from '../game/engine'
 import { FogOfWar } from '../game/fog'
-import { clampCamera, renderMinimap } from '../game/renderer'
+import { renderMinimap } from '../game/renderer'
 import { Renderer3D } from '../game/renderer3d'
 import { createTerrainCanvas } from '../game/terrain'
 import { createRoomChannel, supabase } from '../lib/supabase'
@@ -175,14 +175,14 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     selectedBuildingRef.current = null
     if (startCamp) {
       // Center 3D AoE4 camera directly on the player's starting Great Nest
-      cameraRef.current = { x: startCamp.x, y: startCamp.y, zoom: 0.92 }
+      cameraRef.current = { x: startCamp.x, y: startCamp.y, zoom: 1.05 }
     }
     fog.update(engine, localId)
     setHud(engine.getHudState())
 
     // Mount true Three.js 3D WebGL renderer
     const r3d = canvasRef.current
-      ? new Renderer3D(canvasRef.current, terrainCanvas, fog, engine)
+      ? new Renderer3D(canvasRef.current, fog, engine, matchConfig.seed || 1337)
       : null
     renderer3dRef.current = r3d
 
@@ -280,7 +280,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
         if (Math.abs(vel.y) < 2) vel.y = 0
         cam.x += vel.x * dt
         cam.y += vel.y * dt
-        clampCamera(cam, cssW, cssH)
+        r3d.clampTarget(cam)
 
         const fogUpdated = frameCount % 2 === 0
         if (fogUpdated) fog.update(engine, localId)
@@ -565,7 +565,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
     const ids = []
     for (const u of engine.units) {
       if (u.factionId !== localId) continue
-      const yH = u.type === 'pteranodon' ? 55 : 12
+      const yH = u.type === 'pteranodon' ? 72 : 14
       const sp = r3d.worldToScreen(u.x, u.y, yH, w, h)
       if (sp.inFront && sp.x >= x1 && sp.x <= x2 && sp.y >= y1 && sp.y <= y2) {
         ids.push(u.id)
@@ -767,7 +767,7 @@ export function GameView({ matchConfig, clientId, onExitToLobby, onPlayAgain }) 
       let bestDist = Infinity
       for (const u of engine.units) {
         if (u.factionId !== localId) continue
-        const yH = u.type === 'pteranodon' ? 55 : 12
+        const yH = u.type === 'pteranodon' ? 72 : 14
         const sp = r3d.worldToScreen(u.x, u.y, yH, canvas.clientWidth, canvas.clientHeight)
         if (!sp.inFront) continue
         const d = Math.hypot(sp.x - box.endX, sp.y - box.endY)

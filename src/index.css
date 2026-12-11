@@ -44,8 +44,8 @@ input {
   overflow-y: auto;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 24px;
+  justify-content: flex-end;
+  padding: 28px 48px;
   background: #3e5229;
 }
 
@@ -64,11 +64,11 @@ input {
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: radial-gradient(
-    ellipse at center,
-    rgba(255, 240, 195, 0.08) 0%,
-    rgba(30, 22, 10, 0.42) 65%,
-    rgba(16, 12, 6, 0.72) 100%
+  background: linear-gradient(
+    90deg,
+    rgba(16, 12, 6, 0) 0%,
+    rgba(16, 12, 6, 0.08) 45%,
+    rgba(16, 12, 6, 0.5) 100%
   );
 }
 
@@ -76,7 +76,9 @@ input {
   position: relative;
   z-index: 2;
   width: 100%;
-  max-width: 1050px;
+  max-width: 940px;
+  backdrop-filter: blur(2px);
+  opacity: 0.97;
   background:
     repeating-linear-gradient(
       45deg,
