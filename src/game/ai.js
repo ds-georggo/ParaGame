@@ -53,11 +53,19 @@ export class BotController {
   thinkForFaction(engine, faction) {
     const profile = engine.scenario?.aiProfile
     const isHard = engine.difficulty === 'hard'
-    const maxArmyCap = profile?.maxArmy ? Math.round(profile.maxArmy * (isHard ? 1.35 : 1)) : 30
+    const maxArmyCap = profile?.maxArmy ? Math.round(profile.maxArmy * (isHard ? 1.45 : 1)) : 30
+    const attackDelay = profile?.attackDelay ? profile.attackDelay * (isHard ? 0.65 : 1) : 0
+    const canAttackPlayer = !profile || engine.time >= attackDelay
+    const maxBotCamps = profile?.maxBotCamps ? (isHard ? profile.maxBotCamps + 1 : profile.maxBotCamps) : 99
+    const guardHomeTypes = profile?.guardHomeTypes || []
+
     const ownedCamps = engine.camps.filter((c) => c.ownerId === faction.id)
     const myUnits = engine.units.filter((u) => u.factionId === faction.id)
     const myWorkers = myUnits.filter((u) => u.type === 'forager')
     const myArmy = myUnits.filter((u) => u.type !== 'forager')
+    const fieldArmy = guardHomeTypes.length
+      ? myArmy.filter((u) => !guardHomeTypes.includes(u.type))
+      : myArmy
     const enemyUnits = engine.units.filter(
       (u) => u.factionId !== faction.id && u.factionId !== WILD_FACTION_ID,
     )
@@ -66,12 +74,13 @@ export class BotController {
     if (ownedCamps.length > 0) {
       this.manageWorkers(engine, faction, ownedCamps[0], myWorkers)
       if (!profile || profile.allowBuildings !== false) {
-        this.tryConstructTechBuildings(engine, faction, ownedCamps[0], myWorkers)
+        this.tryConstructTechBuildings(engine, faction, ownedCamps[0], myWorkers, profile)
       }
     }
 
     const leader = this.findThreatLeader(engine, faction.id)
     const urgentDominationThreat =
+      canAttackPlayer &&
       leader &&
       (leader.campCount >= Math.ceil(engine.camps.length * DOMINATION_THRESHOLD) ||
         leader.campCount >= Math.max(5, Math.floor(engine.camps.length * 0.6)))
@@ -80,19 +89,19 @@ export class BotController {
     const supplyCap = engine.getFactionSupplyCap(faction.id)
     const supplyUsed = engine.getFactionSupplyUsed(faction.id)
     if (ownedCamps.length > 0 && supplyUsed < Math.min(30, supplyCap) && myArmy.length < maxArmyCap) {
-      this.tryQueueUnit(engine, faction, ownedCamps, myWorkers, myArmy, urgentDominationThreat)
+      this.tryQueueUnit(engine, faction, ownedCamps, myWorkers, myArmy, urgentDominationThreat, profile)
     }
 
     if (myArmy.length === 0) return
 
-    // 3. Defend threatened owned camps
+    // 3. Defend threatened owned camps (includes guardHomeTypes like Stage 5's Boss T-Rex!)
     const threatenedCamp = ownedCamps.find((camp) =>
       enemyUnits.some(
-        (eu) => Math.hypot(eu.x - camp.x, eu.y - camp.y) < CAMP_CAPTURE_RADIUS + 120,
+        (eu) => Math.hypot(eu.x - camp.x, eu.y - camp.y) < CAMP_CAPTURE_RADIUS + 180,
       ),
     )
 
-    const availableArmy = myArmy.filter(
+    const availableArmy = fieldArmy.filter(
       (u) =>
         !u.hasOrder ||
         (u.orderType === 'camp' && this.isCampAlreadyOwned(engine, u.targetCampId, faction.id)),
@@ -101,7 +110,7 @@ export class BotController {
     if (threatenedCamp && !urgentDominationThreat) {
       const defenders = myArmy
         .filter((u) => Math.hypot(u.x - threatenedCamp.x, u.y - threatenedCamp.y) < 960)
-        .slice(0, Math.max(4, Math.ceil(myArmy.length * 0.55)))
+        .slice(0, Math.max(4, Math.ceil(myArmy.length * 0.6)))
       if (defenders.length > 0) {
         engine.commandMoveOrAttack(
           faction.id,
@@ -118,8 +127,8 @@ export class BotController {
     // 4. Anti-domination coalition against leading player
     if (urgentDominationThreat && leader) {
       const leaderCamps = engine.camps.filter((c) => c.ownerId === leader.factionId)
-      if (leaderCamps.length > 0 && myArmy.length >= 2) {
-        const rallyUnits = availableArmy.length >= 2 ? availableArmy : myArmy
+      if (leaderCamps.length > 0 && fieldArmy.length >= 2) {
+        const rallyUnits = availableArmy.length >= 2 ? availableArmy : fieldArmy
         const avgPos = this.averagePos(rallyUnits)
         let bestCamp = leaderCamps[0]
         let bestDist = Infinity
@@ -145,14 +154,16 @@ export class BotController {
 
     if (availableArmy.length === 0) return
 
-    // 5. Expand to neutral nests (send squads strong enough to beat feral guards)
+    // 5. Expand to neutral nests (respecting campaign maxBotCamps pacing)
     const neutralCamps = engine.camps.filter((c) => c.ownerId === null)
-    const enemyCamps = engine.camps.filter(
-      (c) => c.ownerId !== null && c.ownerId !== faction.id,
-    )
+    const enemyCamps = engine.camps.filter((c) => {
+      if (c.ownerId === null || c.ownerId === faction.id) return false
+      if (!canAttackPlayer && c.ownerId === engine.localFactionId) return false
+      return true
+    })
     const avgPos = this.averagePos(availableArmy)
 
-    if (neutralCamps.length > 0 && availableArmy.length >= 2) {
+    if (neutralCamps.length > 0 && ownedCamps.length < maxBotCamps && availableArmy.length >= 2) {
       const sortedNeutral = [...neutralCamps].sort(
         (a, b) => Math.hypot(a.x - avgPos.x, a.y - avgPos.y) - Math.hypot(b.x - avgPos.x, b.y - avgPos.y),
       )
@@ -169,7 +180,8 @@ export class BotController {
       return
     }
 
-    if (enemyCamps.length > 0 && (availableArmy.length >= 3 || ownedCamps.length === 0)) {
+    const minAttackSquad = profile ? (isHard ? 3 : 4) : 3
+    if (enemyCamps.length > 0 && (availableArmy.length >= minAttackSquad || ownedCamps.length === 0)) {
       const scored = enemyCamps
         .map((camp) => {
           const dist = Math.hypot(camp.x - avgPos.x, camp.y - avgPos.y)
@@ -224,9 +236,9 @@ export class BotController {
     }
   }
 
-  tryConstructTechBuildings(engine, faction, homeCamp, workers) {
+  tryConstructTechBuildings(engine, faction, homeCamp, workers, profile = null) {
     if (workers.length === 0) return
-    const buildOrder = ['enclosure', 'roost', 'arena']
+    const buildOrder = profile?.allowedBuildings || engine.scenario?.allowedBuildings || ['enclosure', 'roost', 'arena']
     for (const bType of buildOrder) {
       const exists = engine.buildings.some((b) => b.factionId === faction.id && b.type === bType)
       if (exists) continue
@@ -260,9 +272,9 @@ export class BotController {
     }
   }
 
-  tryQueueUnit(engine, faction, ownedCamps, myWorkers, myArmy, urgentThreat) {
-    // Keep 3-4 Forager workers harvesting
-    if (myWorkers.length < 3 && engine.canAffordUnit(faction, 'forager')) {
+  tryQueueUnit(engine, faction, ownedCamps, myWorkers, myArmy, urgentThreat, profile = null) {
+    const maxWorkers = profile?.maxWorkers ?? 3
+    if (myWorkers.length < maxWorkers && engine.canAffordUnit(faction, 'forager')) {
       engine.queueUnit(faction.id, 'forager', ownedCamps[0].id)
       return
     }

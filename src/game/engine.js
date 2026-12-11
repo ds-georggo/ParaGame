@@ -1392,8 +1392,10 @@ export class GameEngine {
     let nextX = Math.max(26, Math.min(WORLD_WIDTH - 26, unit.x + vx * dt))
     let nextY = Math.max(26, Math.min(WORLD_HEIGHT - 26, unit.y + vy * dt))
 
-    // Ground units glide tangentially around water ponds; flying Pteranodons soar right over!
+    // Ground units glide tangentially around water ponds (with sticky direction to prevent oscillation);
+    // flying Pteranodons soar right over!
     if (!spec.isFlying) {
+      let touchedPond = false
       for (const p of this.waterPonds) {
         const rx = p.rx + spec.radius * 0.85
         const ry = p.ry + spec.radius * 0.85
@@ -1401,31 +1403,36 @@ export class GameEngine {
         const dy = nextY - p.y
         const norm = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry)
         if (norm < 1 && norm > 0.0001) {
+          touchedPond = true
           // Outward ellipse normal
           const nx = dx / (rx * rx)
           const ny = dy / (ry * ry)
           const nLen = Math.hypot(nx, ny) || 1
           const ux = nx / nLen
           const uy = ny / nLen
-          // Two tangents around the shoreline; pick the one pointing closer to our destination
-          const tx1 = -uy
-          const ty1 = ux
-          const tx2 = uy
-          const ty2 = -ux
-          const goalX = unit.hasOrder && unit.targetX != null ? unit.targetX - unit.x : vx
-          const goalY = unit.hasOrder && unit.targetY != null ? unit.targetY - unit.y : vy
-          const dot1 = tx1 * goalX + ty1 * goalY
-          const dot2 = tx2 * goalX + ty2 * goalY
-          const tx = dot1 >= dot2 ? tx1 : tx2
-          const ty = dot1 >= dot2 ? ty1 : ty2
-          const speed = Math.max(Math.hypot(vx, vy), spec.speed * 0.85)
+          // Sticky tangent choice so ground units never oscillate at a lagoon center
+          if (!unit._pondDir) {
+            const tx1 = -uy
+            const ty1 = ux
+            const tx2 = uy
+            const ty2 = -ux
+            const goalX = unit.hasOrder && unit.targetX != null ? unit.targetX - unit.x : vx
+            const goalY = unit.hasOrder && unit.targetY != null ? unit.targetY - unit.y : vy
+            const dot1 = tx1 * goalX + ty1 * goalY
+            const dot2 = tx2 * goalX + ty2 * goalY
+            unit._pondDir = dot1 >= dot2 ? 1 : -1
+          }
+          unit._pondClearTimer = 0.75
+          const tx = unit._pondDir > 0 ? -uy : uy
+          const ty = unit._pondDir > 0 ? ux : -ux
+          const speed = Math.max(Math.hypot(vx, vy), spec.speed * 0.9)
           const slideX = unit.x + tx * speed * dt
           const slideY = unit.y + ty * speed * dt
           const sdx = slideX - p.x
           const sdy = slideY - p.y
           const sNorm = (sdx * sdx) / (rx * rx) + (sdy * sdy) / (ry * ry)
           if (sNorm < 1 && sNorm > 0.0001) {
-            const push = 1.015 / Math.sqrt(sNorm)
+            const push = 1.02 / Math.sqrt(sNorm)
             nextX = p.x + sdx * push
             nextY = p.y + sdy * push
           } else {
@@ -1435,6 +1442,10 @@ export class GameEngine {
           nextX = Math.max(26, Math.min(WORLD_WIDTH - 26, nextX))
           nextY = Math.max(26, Math.min(WORLD_HEIGHT - 26, nextY))
         }
+      }
+      if (!touchedPond && unit._pondClearTimer > 0) {
+        unit._pondClearTimer -= dt
+        if (unit._pondClearTimer <= 0) unit._pondDir = 0
       }
     }
 
