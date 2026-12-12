@@ -30,13 +30,15 @@ import {
 import { BotController } from './ai.js'
 import { buildMissionResources } from './campaign.js'
 
+const TICKS_PER_SECOND = 30
+
 export class GameEngine {
   constructor({ factions, localFactionId, isAuthority = true, callbacks = {}, scenario = null, difficulty = 'standard' }) {
     this.localFactionId = localFactionId
     this.isAuthority = isAuthority
     this.callbacks = callbacks
     this.scenario = scenario
-    this.difficulty = difficulty === 'hard' ? 'hard' : 'standard'
+    this.difficulty = difficulty
     this.waterPonds = scenario?.waterPonds || WATER_PONDS
     this.allowedUnits = scenario?.allowedUnits ? new Set(scenario.allowedUnits) : null
     this.allowedBuildings = scenario?.allowedBuildings ? new Set(scenario.allowedBuildings) : null
@@ -50,7 +52,8 @@ export class GameEngine {
       announcedWaves: new Set(),
       firstContact: false,
       minHomeHpRatio: 1,
-      capturesBefore360: 0,
+      earlyCaptures: 0,
+      canClaimVictory: false,
       nextWave: null,
       objectives: [],
       bonusObjective: null,
@@ -58,8 +61,10 @@ export class GameEngine {
     this.botController = new BotController()
 
     this.time = 0
+    this.pendingTicks = 0
     this.nextUnitId = 1
     this.nextBuildingId = 1
+    this.nextEggId = 1
     this.matchOver = false
     this.winnerFactionId = null
     this.winReason = null
@@ -74,10 +79,10 @@ export class GameEngine {
       stone: STARTING_STONE,
       amber: STARTING_AMBER,
     }
-    const hardBotMult = scenario && this.difficulty === 'hard' ? 1.3 : 1
+    const botResources = this.difficulty === 'hard' ? 1.3 : this.difficulty === 'easy' ? 0.8 : 1
 
     this.factions = factions.map((f, index) => {
-      const m = f.isBot ? hardBotMult : 1
+      const m = f.isBot ? botResources : 1
       return {
         id: f.id,
         slot: index,
@@ -412,10 +417,26 @@ export class GameEngine {
     faction.stone -= spec.stoneCost
     faction.amber -= spec.amberCost
     camp.queue.push({
+      id: this.nextEggId++,
       type: unitType,
       remaining: spec.hatchTime,
       total: spec.hatchTime,
     })
+    return true
+  }
+
+  cancelEgg(factionId, campId, eggId) {
+    if (this.matchOver || !Number.isInteger(eggId)) return false
+    const camp = this.camps.find((c) => c.id === campId && c.ownerId === factionId)
+    const index = camp?.queue.findIndex((egg) => egg.id === eggId) ?? -1
+    if (index < 0) return false
+    const [egg] = camp.queue.splice(index, 1)
+    const spec = UNIT_TYPES[egg.type]
+    const faction = this.getFaction(factionId)
+    faction.food += spec.foodCost
+    faction.wood += spec.woodCost
+    faction.stone += spec.stoneCost
+    faction.amber += spec.amberCost
     return true
   }
 
@@ -658,9 +679,18 @@ export class GameEngine {
     return best
   }
 
-  step(rawDt, runBots = true) {
-    const dt = Math.min(rawDt, 0.05)
-    this.time += dt
+  step(elapsed, runBots = true) {
+    if (this.matchOver || elapsed <= 0) return
+    // Keep the fractional tick: slow frames must not discard simulation time.
+    this.pendingTicks += elapsed * TICKS_PER_SECOND
+    while (this.pendingTicks >= 1 - 1e-9 && !this.matchOver) {
+      this.pendingTicks -= 1
+      this._tick(1 / TICKS_PER_SECOND, runBots)
+    }
+  }
+
+  _tick(dt, runBots) {
+    this.time = Math.round((this.time + dt) * TICKS_PER_SECOND) / TICKS_PER_SECOND
 
     for (let i = this.effects.length - 1; i >= 0; i--) {
       this.effects[i].age += dt
@@ -669,7 +699,9 @@ export class GameEngine {
       }
     }
 
-    if (this.matchOver) return
+    if (this.minimapPings.length) {
+      this.minimapPings = this.minimapPings.filter((p) => p.until > this.time)
+    }
 
     // 1. Passive Amber economy from captured territory camps
     for (const faction of this.factions) {
@@ -1080,10 +1112,16 @@ export class GameEngine {
             camp.captureProgress = Math.max(0, camp.captureProgress - dt / (CAMP_CAPTURE_TIME * 0.5))
             if (camp.captureProgress === 0) camp.capturingFactionId = fId
           } else {
+            if (!camp.captureProgress && camp.ownerId === this.localFactionId) {
+              this.minimapPings.push({
+                x: camp.x, y: camp.y, color: '#ef4444', createdAt: this.time, until: this.time + 6,
+              })
+              this.callbacks.onAdvisor?.(`${camp.name} is under attack! Check the red ping on the Valley Map.`)
+            }
             camp.capturingFactionId = fId
             camp.captureProgress = Math.min(1, camp.captureProgress + dt / CAMP_CAPTURE_TIME)
             camp.hp = Math.max(20, Math.round(camp.maxHp * (1 - camp.captureProgress * 0.85)))
-            if (camp.captureProgress >= 1) {
+            if (camp.captureProgress >= 1 - 1e-9) {
               this._completeCampCapture(camp, fId)
             }
           }
@@ -1117,7 +1155,7 @@ export class GameEngine {
             this.lastAlarmWholeSecond = whole
             this.callbacks.onDominationAlarm?.(whole, leaderId)
           }
-          if (this.dominationTimer <= 0 && this.isAuthority) {
+          if (this.dominationTimer <= 1e-9 && this.isAuthority) {
             this._endMatch(leaderId, '80% Nest Domination')
           }
         }
@@ -1146,11 +1184,6 @@ export class GameEngine {
     const s = this.scenario
     const st = this.scenarioState
     const me = this.localFactionId
-
-    // Prune expired minimap pings
-    if (this.minimapPings.length > 0) {
-      this.minimapPings = this.minimapPings.filter((p) => p.until > this.time)
-    }
 
     // Track home nest minimum HP ratio (e.g. Stage 4 bonus)
     const homeNest = this.camps.find((c) => c.id === 'home_p0')
@@ -1210,7 +1243,12 @@ export class GameEngine {
     for (const wave of s.attackWaves || []) {
       if (st.launchedWaves.has(wave.id)) continue
       const remaining = wave.at - this.time
-      const spawnCamp = this.camps.find((c) => c.id === wave.spawnCampId) || this.camps.find((c) => c.ownerId === wave.factionId)
+      const enemyCamps = this.getOwnedCamps(wave.factionId)
+      const spawnCamp = enemyCamps.find((c) => c.id === wave.spawnCampId) || enemyCamps[0]
+      if (!spawnCamp) {
+        if (remaining <= 0) st.launchedWaves.add(wave.id)
+        continue
+      }
       const targetCamp = this.camps.find((c) => c.id === wave.targetCampId) || this.camps.find((c) => c.ownerId === me)
 
       if (remaining > 0) {
@@ -1218,12 +1256,12 @@ export class GameEngine {
           nextWave = {
             id: wave.id,
             remaining,
-            x: spawnCamp?.x ?? WORLD_WIDTH / 2,
-            y: spawnCamp?.y ?? 200,
+            x: spawnCamp.x,
+            y: spawnCamp.y,
           }
         }
         // Ping 8 seconds before launch so player can reposition defenders
-        if (remaining <= 8 && !st.announcedWaves.has(wave.id) && spawnCamp) {
+        if (remaining <= 8 && !st.announcedWaves.has(wave.id)) {
           st.announcedWaves.add(wave.id)
           this.minimapPings.push({
             x: spawnCamp.x,
@@ -1240,7 +1278,7 @@ export class GameEngine {
 
       // Launch the attack wave
       st.launchedWaves.add(wave.id)
-      if (!spawnCamp || !targetCamp) continue
+      if (!targetCamp) continue
       const unitList = this.difficulty === 'hard' && wave.hardExtra ? [...wave.units, ...wave.hardExtra] : wave.units
       const spawnedIds = []
       unitList.forEach((uType, idx) => {
@@ -1261,7 +1299,9 @@ export class GameEngine {
         createdAt: this.time,
         until: this.time + 8,
       })
-      if (wave.announce) this.callbacks.onAdvisor?.(wave.announce)
+      if (spawnCamp.id !== wave.spawnCampId) {
+        this.callbacks.onAdvisor?.(`An enemy wave is advancing from ${spawnCamp.name}!`)
+      } else if (wave.announce) this.callbacks.onAdvisor?.(wave.announce)
     }
     st.nextWave = nextWave
 
@@ -1272,13 +1312,10 @@ export class GameEngine {
     // Check victory for non-domination scenarios
     const hasDominationObj = s.objectives.some((o) => o.type === 'domination')
     const activeHoldout = st.objectives.some((o) => o.type === 'surviveSeconds' && !o.done)
-    if (!hasDominationObj && st.objectives.length > 0 && st.objectives.every((o) => o.done)) {
+    const completed = !hasDominationObj && st.objectives.length > 0 && st.objectives.every((o) => o.done)
+    st.canClaimVictory = completed && st.bonusObjective?.type === 'ownCamps' && !st.bonusObjective.done
+    if (completed && !st.canClaimVictory) {
       this._endMatch(me, 'Mission Accomplished')
-      return
-    }
-    // Never soft-lock a player who conquers 100% of all Nests on the map (once any holdout completes)
-    if (!activeHoldout && myCampCount >= this.camps.length) {
-      this._endMatch(me, 'Total Valley Conquest')
       return
     }
 
@@ -1304,6 +1341,12 @@ export class GameEngine {
     }
   }
 
+  claimVictory() {
+    if (!this.matchOver && this.scenarioState.canClaimVictory) {
+      this._endMatch(this.localFactionId, 'Mission Accomplished')
+    }
+  }
+
   _evaluateScenarioObjectives() {
     const s = this.scenario
     const st = this.scenarioState
@@ -1316,8 +1359,7 @@ export class GameEngine {
       let progressText = ''
       switch (obj.type) {
         case 'trainUnit': {
-          const aliveOfType = this.units.filter((u) => u.factionId === me && u.type === obj.unitType).length
-          const cur = Math.max(st.unitsTrained[obj.unitType] || 0, aliveOfType)
+          const cur = st.unitsTrained[obj.unitType] || 0
           done = cur >= obj.target
           progressText = `${Math.min(cur, obj.target)}/${obj.target}`
           break
@@ -1333,7 +1375,7 @@ export class GameEngine {
         }
         case 'ownCamps': {
           done = myCamps >= obj.target
-          progressText = `${myCamps}/${obj.target}`
+          progressText = `${Math.min(myCamps, obj.target)}/${obj.target}`
           break
         }
         case 'captureCamp': {
@@ -1343,7 +1385,6 @@ export class GameEngine {
           break
         }
         case 'surviveSeconds': {
-          const cur = Math.min(obj.target, Math.floor(this.time))
           done = this.time >= obj.target
           const rem = Math.max(0, Math.ceil(obj.target - this.time))
           progressText = done ? 'Complete' : `${Math.floor(rem / 60)}:${String(rem % 60).padStart(2, '0')} left`
@@ -1352,13 +1393,13 @@ export class GameEngine {
         case 'defeatFaction': {
           const foeCamps = this.camps.filter((c) => c.ownerId === obj.factionId).length
           done = foeCamps === 0
-          progressText = done ? 'Defeated' : `${foeCamps} Nests left`
+          progressText = done ? 'Defeated' : `${foeCamps} ${foeCamps === 1 ? 'Nest' : 'Nests'} left`
           break
         }
         case 'domination': {
           const req = Math.ceil(this.camps.length * DOMINATION_THRESHOLD)
           done = this.matchOver && this.winnerFactionId === me
-          progressText = `${myCamps}/${req} Nests`
+          progressText = `${Math.min(myCamps, req)}/${req} Nests`
           break
         }
         case 'noUnitLost': {
@@ -1380,8 +1421,8 @@ export class GameEngine {
           break
         }
         case 'captureBefore': {
-          done = st.capturesBefore360 >= obj.count
-          progressText = `${Math.min(st.capturesBefore360, obj.count)}/${obj.count}`
+          done = st.earlyCaptures >= obj.count
+          progressText = !done && this.time >= obj.seconds ? 'Expired' : `${Math.min(st.earlyCaptures, obj.count)}/${obj.count}`
           break
         }
         default:
@@ -1566,8 +1607,9 @@ export class GameEngine {
 
     const faction = this.getFaction(newOwnerId)
     if (faction && newOwnerId !== WILD_FACTION_ID) faction.campsCaptured += 1
-    if (newOwnerId === this.localFactionId && this.time <= 360) {
-      this.scenarioState.capturesBefore360 += 1
+    const bonus = this.scenario?.bonusObjective
+    if (newOwnerId === this.localFactionId && bonus?.type === 'captureBefore' && this.time < bonus.seconds) {
+      this.scenarioState.earlyCaptures += 1
     }
 
     this.effects.push({
@@ -1617,6 +1659,7 @@ export class GameEngine {
       domT: Number(this.dominationTimer.toFixed(2)),
       factions: this.factions.map((f) => ({
         id: f.id,
+        isBot: f.isBot,
         fo: Math.round(f.food),
         wo: Math.round(f.wood),
         st: Math.round(f.stone),
@@ -1632,7 +1675,7 @@ export class GameEngine {
         cf: c.capturingFactionId,
         cp: Math.round(c.captureProgress * 1000) / 1000,
         ct: c.contested ? 1 : 0,
-        q: c.queue.map((item) => [item.type, Math.round(item.remaining * 10) / 10, item.total]),
+        q: c.queue.map((item) => [item.type, Math.round(item.remaining * 10) / 10, item.total, item.id]),
         rx: c.rallyX !== null ? Math.round(c.rallyX) : null,
         ry: c.rallyY !== null ? Math.round(c.rallyY) : null,
       })),
@@ -1669,8 +1712,9 @@ export class GameEngine {
   }
 
   applySnapshot(snap) {
-    if (!snap) return
+    if (!snap || this.matchOver) return
     this.time = snap.t
+    this.pendingTicks = 0
     this.nextUnitId = snap.nextUnitId
     if (snap.nextBuildingId) this.nextBuildingId = snap.nextBuildingId
 
@@ -1684,6 +1728,7 @@ export class GameEngine {
     for (const sf of snap.factions) {
       const f = this.getFaction(sf.id)
       if (f) {
+        f.isBot = sf.isBot
         f.food = sf.fo ?? f.food
         f.wood = sf.wo ?? f.wood
         f.stone = sf.st ?? f.stone
@@ -1703,7 +1748,7 @@ export class GameEngine {
         c.capturingFactionId = sc.cf
         c.captureProgress = sc.cp
         c.contested = Boolean(sc.ct)
-        c.queue = (sc.q || []).map(([type, remaining, total]) => ({ type, remaining, total }))
+        c.queue = (sc.q || []).map(([type, remaining, total, id]) => ({ type, remaining, total, id }))
         c.rallyX = sc.rx ?? null
         c.rallyY = sc.ry ?? null
         if (prevOwner !== sc.o && sc.o) {
@@ -1872,6 +1917,7 @@ export class GameEngine {
             title: this.scenario.title,
             parTime: this.scenario.parTime,
             difficulty: this.difficulty,
+            canClaimVictory: this.scenarioState.canClaimVictory,
             objectives: this.scenarioState.objectives,
             bonusObjective: this.scenarioState.bonusObjective,
             nextWave: this.scenarioState.nextWave,

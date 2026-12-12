@@ -1464,8 +1464,6 @@ function createResourceNode3D(res, coniferGeo) {
 // ==================== SHARED WORLD BUILDER ====================
 function createBaseRenderer(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
-  renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFShadowMap
   renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = 1.12
@@ -1507,9 +1505,6 @@ function buildWorld(renderer, { camps, resources, seed, biome = null, waterPonds
   scene.add(new THREE.HemisphereLight(biome?.hemiSky || '#e4f2ff', biome?.hemiGround || '#546832', 0.86))
   const sun = new THREE.DirectionalLight(biome?.sunColor || '#fff2d6', biome?.sunIntensity || 2.55)
   sun.castShadow = true
-  const maxTex = renderer.capabilities.maxTextureSize
-  const shadowSize = maxTex >= 4096 ? 4096 : 2048
-  sun.shadow.mapSize.set(shadowSize, shadowSize)
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.8
   sun.shadow.camera.near = 50
@@ -1831,7 +1826,7 @@ function BLOB_TEX() {
 
 // ==================== IN-GAME 3D RENDERER ====================
 export class Renderer3D {
-  constructor(canvas, fog, engine, seed, onModelStatus) {
+  constructor(canvas, fog, engine, seed, onModelStatus, quality = 'medium') {
     this.canvas = canvas
     this.fog = fog
     this.models = new DinoModels(onModelStatus, fowify)
@@ -1845,6 +1840,7 @@ export class Renderer3D {
       waterPonds: engine.waterPonds,
     })
     Object.assign(this, world)
+    this.setQuality(quality)
 
     this.camera = new THREE.PerspectiveCamera(36, 16 / 9, 10, 12000)
     this.raycaster = new THREE.Raycaster()
@@ -1894,6 +1890,18 @@ export class Renderer3D {
 
     this.lastWidth = 0
     this.lastHeight = 0
+  }
+
+  setQuality(quality) {
+    const { renderer, sun } = this
+    const maxRatio = quality === 'high' ? 2 : quality === 'low' ? 1 : 1.25
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxRatio))
+    renderer.shadowMap.enabled = quality !== 'low'
+    const size = Math.min(renderer.capabilities.maxTextureSize, quality === 'high' ? 4096 : 2048)
+    sun.shadow.map?.dispose()
+    sun.shadow.map = null
+    sun.shadow.mapSize.set(size, size)
+    sun.shadow.needsUpdate = true
   }
 
   resize(width, height) {
@@ -2215,6 +2223,7 @@ export class Renderer3D {
   dispose() {
     FOW.fowEnabled.value = 0
     FOW.fowMap.value = EMPTY_TEX
+    this.sun.shadow.dispose()
     this.fogTex?.dispose()
     this.models.dispose()
     disposeScene(this.scene, this.renderer, this.disposables)

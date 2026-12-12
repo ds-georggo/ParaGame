@@ -1,4 +1,4 @@
-import { WORLD_HEIGHT, WORLD_WIDTH } from './constants.js'
+import { UNIT_TYPES, WORLD_HEIGHT, WORLD_WIDTH } from './constants.js'
 
 const STORAGE_KEY = 'paragame-campaign-v1'
 
@@ -291,7 +291,7 @@ export const CAMPAIGN_MISSIONS = [
       story:
         'Beyond the meadow rise the sun-baked cliffs of Amber Canyon, ruled by the ruthless Talon Clan. Unshielded raiders shatter against their relentless ambushes.',
       tactic:
-        'Construct a Herbivore Enclosure [Z] and hatch armored Triceratops [R] — their shield aura cuts incoming damage on nearby Raptors by 25%.',
+        `Construct a Herbivore Enclosure [Z] and hatch armored Triceratops [R] — their shield aura cuts incoming damage on nearby Raptors by ${UNIT_TYPES.triceratops.raptorDamageReduction * 100}%.`,
     },
     factions: [
       { id: 'p0', name: 'Your Clan', color: '#2563eb', isBot: false },
@@ -336,10 +336,10 @@ export const CAMPAIGN_MISSIONS = [
       { id: 'take_stronghold', type: 'captureCamp', campId: 'enemy_home', label: 'Capture Talon Stronghold' },
     ],
     bonusObjective: {
-      id: 'fast_canyon',
-      type: 'winUnderTime',
-      seconds: 360,
-      label: 'Bonus: Achieve victory in under 6:00',
+      id: 'secure_oasis',
+      type: 'captureCamp',
+      campId: 'wild_c',
+      label: 'Bonus: Control Canyon Oasis when you win',
     },
     events: [
       {
@@ -439,7 +439,7 @@ export const CAMPAIGN_MISSIONS = [
       id: 'all_lagoon_nests',
       type: 'ownCamps',
       target: 7,
-      label: 'Bonus: Control all 7 Nests before winning',
+      label: 'Bonus: Continue to control all 7 Nests',
     },
     events: [
       {
@@ -494,7 +494,7 @@ export const CAMPAIGN_MISSIONS = [
       bot_1: ['forager', 'raptor', 'raptor'],
       bot_2: ['forager', 'raptor', 'raptor'],
     },
-    startingBuildings: [{ factionId: 'p0', type: 'enclosure', dx: 120, dy: -110 }],
+    startingBuildings: [{ factionId: 'p0', type: 'enclosure', dx: 135, dy: 20 }],
     camps: [
       { id: 'home_p0', name: 'Redrock Bastion', x: 1400, y: 1640, ownerSlot: 0 },
       { id: 'pass_w', name: 'West Choke Nest', x: 760, y: 1120, ownerSlot: null, feralGuards: ['raptor'] },
@@ -533,7 +533,7 @@ export const CAMPAIGN_MISSIONS = [
       id: 'nest_hp_75',
       type: 'homeNestMinHp',
       ratio: 0.75,
-      label: 'Bonus: Keep Redrock Bastion above 75% HP',
+      label: 'Bonus: Keep Redrock Bastion at 75% HP or higher',
     },
     events: [
       {
@@ -612,7 +612,7 @@ export const CAMPAIGN_MISSIONS = [
       p0: ['forager', 'forager', 'raptor', 'raptor', 'raptor', 'triceratops', 'triceratops'],
       bot_1: ['forager', 'raptor', 'triceratops', 'trex'],
     },
-    startingBuildings: [{ factionId: 'p0', type: 'enclosure', dx: 120, dy: -90 }],
+    startingBuildings: [{ factionId: 'p0', type: 'enclosure', dx: -135, dy: 20 }],
     camps: [
       { id: 'home_p0', name: 'Basalt Foothold', x: 380, y: 1580, ownerSlot: 0 },
       { id: 'rim_nw', name: 'Ash Ridge', x: 560, y: 560, ownerSlot: null, feralGuards: ['raptor', 'raptor'] },
@@ -722,7 +722,7 @@ export const CAMPAIGN_MISSIONS = [
       bot_2: ['forager', 'raptor'],
       bot_3: ['forager', 'raptor'],
     },
-    startingBuildings: [{ factionId: 'p0', type: 'enclosure', dx: 120, dy: 90 }],
+    startingBuildings: [{ factionId: 'p0', type: 'enclosure', dx: -135, dy: 20 }],
     camps: [
       { id: 'camp_0', name: 'Sunlit Great Nest', x: 340, y: 310, ownerSlot: 0 },
       { id: 'camp_1', name: 'Redrock Great Nest', x: 2460, y: 310, ownerSlot: 1 },
@@ -750,11 +750,11 @@ export const CAMPAIGN_MISSIONS = [
     ],
     aiProfile: {
       aggression: 0.7,
-      attackDelay: 160,
-      maxBotCamps: 3,
-      maxArmy: 7,
-      maxWorkers: 2,
-      econMult: 0.78,
+      attackDelay: 55,
+      maxBotCamps: 4,
+      maxArmy: 10,
+      maxWorkers: 3,
+      econMult: 0.9,
       allowBuildings: true,
       allowedBuildings: ['enclosure', 'roost', 'arena'],
       thinkInterval: 1.25,
@@ -801,8 +801,17 @@ export function loadCampaignProgress() {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return {}
     const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new SyntaxError('Invalid campaign record')
+    for (const mission of CAMPAIGN_MISSIONS) {
+      const record = parsed[mission.id]
+      if (!record?.completed) continue
+      // Older records stored a star count and fastest time but no individual medals.
+      record.parMet ??= record.bestTime != null && record.bestTime <= mission.parTime
+      record.bonusMet ??= record.stars === 3 || (record.stars === 2 && !record.parMet)
+    }
+    return parsed
+  } catch (error) {
+    console.error('Cannot load campaign progress:', error)
     return {}
   }
 }
@@ -812,19 +821,24 @@ export function saveMissionResult(missionId, { time, bonusMet, parTime, difficul
   const prev = progress[missionId] || {}
   const stars = 1 + (bonusMet ? 1 : 0) + (time <= parTime ? 1 : 0)
   const bestTime = prev.bestTime != null ? Math.min(prev.bestTime, time) : time
-  const bestStars = Math.max(prev.stars || 0, stars)
+  const earnedBonus = Boolean(prev.bonusMet || bonusMet)
+  const earnedPar = Boolean(prev.parMet || time <= parTime)
+  const bestStars = 1 + Number(earnedBonus) + Number(earnedPar)
   progress[missionId] = {
     completed: true,
     bestTime,
     stars: bestStars,
+    bonusMet: earnedBonus,
+    parMet: earnedPar,
     hardCleared: Boolean(prev.hardCleared || difficulty === 'hard'),
   }
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(progress))
-  } catch {
-    // Ignore storage quota errors
+  } catch (error) {
+    console.error('Cannot save campaign progress:', error)
+    return { stars, bestStars, bestTime, progress, saved: false }
   }
-  return { stars, bestStars, bestTime, progress }
+  return { stars, bestStars, bestTime, progress, saved: true }
 }
 
 export function isMissionUnlocked(mission, progress) {

@@ -50,6 +50,18 @@ export class FogOfWar {
     this._fillUnexplored()
   }
 
+  restoreExploration(cells) {
+    if (cells.length !== this.grid.length) throw new Error('Incompatible fog map size')
+    this.reset()
+    const w = this.mapW / this.cols
+    const h = this.mapH / this.rows
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i] === '0') continue
+      this.grid[i] = FOG_EXPLORED
+      this.exploredCtx?.clearRect((i % this.cols) * w, Math.floor(i / this.cols) * h, w, h)
+    }
+  }
+
   update(engine, viewerFactionId) {
     const { grid } = this
 

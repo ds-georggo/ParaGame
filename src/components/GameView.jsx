@@ -14,13 +14,14 @@ import {
 } from '../game/constants'
 import { GameEngine } from '../game/engine'
 import { FogOfWar } from '../game/fog'
+import { restoreGame, saveGame } from '../game/savedGame'
 import { renderMinimap } from '../game/renderer'
 import { Renderer3D } from '../game/renderer3d'
 import { createTerrainCanvas } from '../game/terrain'
 import { createRoomChannel, supabase } from '../lib/supabase'
 import { DinoIcon } from './DinoIcons'
 import { CommandPanel } from './CommandPanel'
-import { ModelSwitch } from './ModelSwitch'
+import { GraphicsSelect, ModelSwitch } from './ModelSwitch'
 
 const MINI_W = 210
 const MINI_H = 150
@@ -29,7 +30,7 @@ const LESSON = [
   ['Find your Forager', 'Rival clans wait while you learn. Click a Forager at your nest, or press the period key (.) to select an idle worker.', 'Select a Forager'],
   ['Bring home wood', 'With a Forager selected, right-click a tree marked Wood. The worker gathers a bundle, then delivers it automatically.', 'Gather nearby wood'],
   ['Hatch a raider', 'Press E or choose Raptor in Clan Commands. Watch the hatchery queue until the new Velociraptor emerges.', 'Train a Raptor'],
-  ['Claim a wild nest', 'Space selects your army. Right-click a wild nest and stay inside its ring for four seconds. The practice nest has no guards.', 'Send army to practice nest'],
+  ['Claim a wild nest', 'Press Space, then right-click the green ping on the Valley Map. Hold the ring for four seconds. This nest has no guards.', 'Send army to practice nest'],
 ]
 
 function applyCommand(engine, c) {
@@ -39,6 +40,8 @@ function applyCommand(engine, c) {
       return true
     case 'queue':
       return engine.queueUnit(c.f, c.type, c.camp)
+    case 'cancel':
+      return engine.cancelEgg(c.f, c.camp, c.egg)
     case 'gather':
       engine.commandGather(c.f, c.ids, c.node)
       return true
@@ -66,14 +69,33 @@ function formatTime(sec) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+function MatchDialog({ title, onDismiss, children }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const dialog = ref.current
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog className="match-dialog" ref={ref} aria-labelledby="match-dialog-title"
+      onCancel={(event) => { event.preventDefault(); onDismiss?.() }}>
+      <h2 id="match-dialog-title">{title}</h2>
+      {children}
+    </dialog>
+  )
+}
+
 export function GameView({
   matchConfig,
   clientId,
   onExitToLobby,
   onPlayAgain,
+  onRestart,
   onNextMission,
   modelLooks,
   onModelLook,
+  quality,
+  onQualityChange,
 }) {
   const canvasRef = useRef(null)
   const miniRef = useRef(null)
@@ -101,12 +123,17 @@ export function GameView({
   const idleCursorRef = useRef(0)
   const practiceNest = useRef(null)
   const lookRef = useRef(modelLooks)
+  const qualityRef = useRef(quality)
   const [modelStatus, setModelStatus] = useState({})
   useEffect(() => { lookRef.current = modelLooks }, [modelLooks])
+  useEffect(() => {
+    qualityRef.current = quality
+    renderer3dRef.current?.setQuality(quality)
+  }, [quality])
 
   const localId = matchConfig.localFactionId
-  const isAuthority =
-    matchConfig.mode === 'singleplayer' || matchConfig.mode === 'campaign' || matchConfig.hostClientId === clientId
+  const multiplayer = matchConfig.mode === 'multiplayer'
+  const isAuthority = !multiplayer || matchConfig.hostClientId === clientId
   const isCampaign = matchConfig.mode === 'campaign' && Boolean(matchConfig.scenario)
   const guided = matchConfig.mode === 'singleplayer' && matchConfig.tutorial === true
   const [lessonStep, setLessonStep] = useState(0)
@@ -117,12 +144,21 @@ export function GameView({
   const [hud, setHud] = useState(null)
   const [mode, setMode] = useState(null)
   const [muted, setMuted] = useState(soundEngine.isMuted())
-  const [netConnected, setNetConnected] = useState(matchConfig.mode !== 'multiplayer')
+  const [netConnected, setNetConnected] = useState(!multiplayer)
+  const connectedRef = useRef(!multiplayer)
+  const [failure, setFailure] = useState(null)
+  const stoppedRef = useRef(false)
+  const [menu, setMenu] = useState(null)
+  const menuRef = useRef(null)
+  const [saveStatus, setSaveStatus] = useState('')
   const [, setSelVersion] = useState(0)
 
   const broadcastEvent = useCallback((event, payload) => {
-    if (!channelRef.current) return
-    channelRef.current.send({ type: 'broadcast', event, payload })
+    const channel = channelRef.current
+    if (channel?.state !== 'joined') return
+    return channel.send({ type: 'broadcast', event, payload }).then((status) => {
+      if (status !== 'ok') console.warn(`Could not send ${event}: ${status}`)
+    }, (error) => console.error(`Could not send ${event}:`, error))
   }, [])
 
   const setModeBoth = useCallback((m) => {
@@ -131,15 +167,46 @@ export function GameView({
     setMode(m)
   }, [])
 
+  const openMenu = useCallback((next) => {
+    menuRef.current = next
+    setMenu(next)
+    setSaveStatus('')
+    setModeBoth(null)
+    keysRef.current.clear()
+    mouseRef.current.inside = false
+    camVelRef.current = { x: 0, y: 0 }
+    panDragRef.current.active = false
+    dragBoxRef.current.active = false
+    previewIdsRef.current.clear()
+  }, [setModeBoth])
+
+  const interruptMatch = useCallback((message) => {
+    stoppedRef.current = true
+    setFailure(message)
+  }, [])
+
+  const leaveMatch = async () => {
+    if (multiplayer && !engineRef.current?.matchOver) {
+      await broadcastEvent('player_left', { clientId })
+    }
+    onExitToLobby()
+  }
+
+  const handleSave = () => {
+    const saved = saveGame(engineRef.current, matchConfig.seed, fogRef.current,
+      cameraRef.current, groupsRef.current, prodCampRef.current)
+    setSaveStatus(saved ? 'Saved on this device. Choose Continue in the lobby.' : 'Save failed. Check browser storage and free space.')
+  }
+
   const dispatch = useCallback(
     (cmd) => {
       const engine = engineRef.current
-      if (!engine || engine.matchOver) return false
-      const ok = applyCommand(engine, cmd)
-      if (ok && matchConfig.mode === 'multiplayer') broadcastEvent('cmd', cmd)
-      return ok
+      if (!engine || engine.matchOver || stoppedRef.current || menuRef.current || !connectedRef.current) return false
+      if (isAuthority) return applyCommand(engine, cmd)
+      broadcastEvent('cmd', cmd)
+      return true
     },
-    [matchConfig.mode, broadcastEvent],
+    [isAuthority, broadcastEvent],
   )
 
   const refreshSel = useCallback(() => setSelVersion((v) => v + 1), [])
@@ -170,6 +237,7 @@ export function GameView({
 
   const openMatch = useCallback(() => {
     const scenario = matchConfig.scenario || null
+    const checkpoint = matchConfig.checkpoint
     const biome = scenario?.biomeId ? BIOMES[scenario.biomeId] : null
     const terrainCanvas = createTerrainCanvas(matchConfig.seed || 1337, {
       biome,
@@ -205,12 +273,10 @@ export function GameView({
         onCampCaptured: (campId, ownerId) => {
           soundEngine.playCampCaptured(ownerId === localId)
           if (guided && ownerId === localId) setLessonStep((s) => s === 3 ? 4 : s)
-          if (isAuthority && matchConfig.mode === 'multiplayer') {
-            broadcastEvent('camp_captured', { campId, ownerId })
-          }
         },
         onDominationAlarm: (secondsLeft) => soundEngine.playDominationAlarm(secondsLeft),
         onMatchEnd: (winnerId, reason) => {
+          openMenu(null)
           soundEngine.playMatchEnd(winnerId === localId)
           if (scenario && winnerId === localId) {
             const bonusMet = Boolean(engine.scenarioState.bonusObjective?.done)
@@ -223,12 +289,21 @@ export function GameView({
             })
             setCampaignResult({ ...saved, bonusMet, parMet })
           }
-          if (isAuthority && matchConfig.mode === 'multiplayer') {
+          if (isAuthority && multiplayer) {
             broadcastEvent('match_over', { winnerId, reason, snapshot: engine.exportSnapshot() })
           }
         },
       },
     })
+    if (checkpoint) {
+      try {
+        restoreGame(engine, fog, checkpoint)
+      } catch (error) {
+        console.error('Cannot restore match:', error)
+        interruptMatch('Could not open this saved match. Start a new game to replace it.')
+        return
+      }
+    }
     engineRef.current = engine
 
     const startCamp = engine.getOwnedCamps(localId)[0]
@@ -236,7 +311,11 @@ export function GameView({
     selectedIdsRef.current = new Set()
     selectedCampRef.current = null
     selectedBuildingRef.current = null
-    if (startCamp) {
+    if (checkpoint) {
+      cameraRef.current = { ...checkpoint.camera }
+      groupsRef.current = checkpoint.groups
+      prodCampRef.current = checkpoint.hatchery
+    } else if (startCamp) {
       // Center 3D AoE4 camera directly on the player's starting Great Nest
       cameraRef.current = { x: startCamp.x, y: startCamp.y, zoom: 1.05 }
       if (guided) {
@@ -248,22 +327,42 @@ export function GameView({
     fog.update(engine, localId)
     setHud(engine.getHudState())
 
-    // Mount true Three.js 3D WebGL renderer
-    const r3d = canvasRef.current
-      ? new Renderer3D(canvasRef.current, fog, engine, matchConfig.seed || 1337,
-          (type, status) => setModelStatus((previous) => ({ ...previous, [type]: status })))
-      : null
+    const surface = canvasRef.current
+    let r3d
+    try {
+      r3d = new Renderer3D(surface, fog, engine, matchConfig.seed || 1337,
+        (type, status) => setModelStatus((previous) => ({ ...previous, [type]: status })), qualityRef.current)
+    } catch (error) {
+      console.error('Cannot start 3D match:', error)
+      interruptMatch('3D is unavailable. Enable WebGL 2 and hardware acceleration or try a different browser.')
+      return
+    }
     renderer3dRef.current = r3d
+    const contextLost = () => interruptMatch('The graphics context was lost. Try Low graphics or reload the page.')
+    surface.addEventListener('webglcontextlost', contextLost)
 
     let cancelled = false
     let channel = null
-    if (matchConfig.mode === 'multiplayer') {
-      channel = createRoomChannel(matchConfig.roomCode, clientId)
+    let watchdog
+    if (multiplayer) {
+      channel = createRoomChannel(matchConfig.roomCode, clientId, matchConfig.matchId)
       if (channel) {
         channelRef.current = channel
+        let lastSignal = performance.now()
+        const updateConnection = (connected) => {
+          if (connectedRef.current === connected) return
+          connectedRef.current = connected
+          setNetConnected(connected)
+        }
+        const receiveState = (snapshot) => {
+          if (isAuthority || cancelled || stoppedRef.current || !snapshot) return
+          lastSignal = performance.now()
+          engine.applySnapshot(snapshot)
+          updateConnection(true)
+        }
         channel
           .on('broadcast', { event: 'cmd' }, ({ payload }) => {
-            if (isAuthority && payload) {
+            if (isAuthority && payload && !engine.matchOver && !stoppedRef.current) {
               applyCommand(engine, payload)
               // Push immediate state update after processing remote player command
               broadcastEvent('state_sync', engine.exportSnapshot())
@@ -274,35 +373,62 @@ export function GameView({
               broadcastEvent('state_sync', engine.exportSnapshot())
             }
           })
-          .on('broadcast', { event: 'state_sync' }, ({ payload }) => {
-            if (!isAuthority && payload) engine.applySnapshot(payload)
-          })
-          .on('broadcast', { event: 'match_over' }, ({ payload }) => {
-            if (!isAuthority && payload?.snapshot) engine.applySnapshot(payload.snapshot)
+          .on('broadcast', { event: 'state_sync' }, ({ payload }) => receiveState(payload))
+          .on('broadcast', { event: 'match_over' }, ({ payload }) => receiveState(payload?.snapshot))
+          .on('broadcast', { event: 'player_left' }, ({ payload }) => {
+            if (cancelled || engine.matchOver) return
+            if (payload?.clientId === matchConfig.hostClientId) {
+              interruptMatch('The host left. This match has ended.')
+            } else if (isAuthority) {
+              const departed = engine.factions.find((f) => f.clientId === payload?.clientId)
+              if (departed) departed.isBot = true
+            }
           })
           .subscribe((status) => {
             if (cancelled) return
             const ok = status === 'SUBSCRIBED'
-            setNetConnected(ok)
-            if (ok && !isAuthority) {
-              channel.send({ type: 'broadcast', event: 'client_ready', payload: { clientId } }).catch(() => {})
-            }
+            if (connectedRef.current) lastSignal = performance.now()
+            updateConnection(ok && isAuthority)
+            if (ok && !isAuthority) broadcastEvent('client_ready', { clientId })
           })
-      }
+        watchdog = window.setInterval(() => {
+          if (cancelled || stoppedRef.current || engine.matchOver || (isAuthority && connectedRef.current)) return
+          const silence = performance.now() - lastSignal
+          if (silence > 15000) {
+            interruptMatch(isAuthority ? 'Room connection lost. This match has ended.' : 'Host unavailable. This match has ended.')
+          } else if (silence > 3000) {
+            updateConnection(false)
+            if (!isAuthority) broadcastEvent('client_ready', { clientId })
+          }
+        }, 1000)
+      } else interruptMatch('Multiplayer is not available on this host.')
     }
 
     let rafId = 0
-    let lastTs = performance.now()
+    let lastTs = null
     let hudAccum = 0
     let syncAccum = 0
     let frameCount = 0
 
+    const visibilityChanged = () => {
+      lastTs = null
+      if (!multiplayer && document.hidden && !engine.matchOver && !menuRef.current) openMenu('pause')
+    }
+    document.addEventListener('visibilitychange', visibilityChanged)
+
     const frame = (ts) => {
-      const dt = Math.min(0.05, (ts - lastTs) / 1000)
+      if (stoppedRef.current) return
+      if ((!multiplayer && menuRef.current) || !connectedRef.current) {
+        lastTs = null
+        rafId = requestAnimationFrame(frame)
+        return
+      }
+      const elapsed = lastTs === null ? 0 : Math.min(2, (ts - lastTs) / 1000)
+      const dt = Math.min(0.05, elapsed)
       lastTs = ts
       frameCount += 1
 
-      engine.step(dt, !guided)
+      engine.step(elapsed, !guided)
 
       if (selectedIdsRef.current.size > 0) {
         const alive = new Set(engine.units.map((u) => u.id))
@@ -414,14 +540,15 @@ export function GameView({
         }
       }
 
-      hudAccum += dt
+      hudAccum += elapsed
       if (hudAccum >= 0.1 || engine.matchOver) {
         hudAccum = 0
         setHud(engine.getHudState())
       }
 
-      if (isAuthority && matchConfig.mode === 'multiplayer' && channelRef.current) {
-        syncAccum += dt
+      if (engine.matchOver) return
+      if (isAuthority && multiplayer && channelRef.current) {
+        syncAccum += elapsed
         if (syncAccum >= 0.16) {
           syncAccum = 0
           broadcastEvent('state_sync', engine.exportSnapshot())
@@ -435,12 +562,16 @@ export function GameView({
     return () => {
       cancelled = true
       cancelAnimationFrame(rafId)
+      window.clearInterval(watchdog)
+      window.clearTimeout(advisorTimerRef.current)
+      document.removeEventListener('visibilitychange', visibilityChanged)
+      surface.removeEventListener('webglcontextlost', contextLost)
       r3d?.dispose()
       if (renderer3dRef.current === r3d) renderer3dRef.current = null
       if (supabase && channel) supabase.removeChannel(channel)
       if (channelRef.current === channel) channelRef.current = null
     }
-  }, [matchConfig, clientId, isAuthority, broadcastEvent, localId, refreshSel, guided])
+  }, [matchConfig, clientId, isAuthority, broadcastEvent, localId, refreshSel, guided, multiplayer, openMenu, interruptMatch])
 
   useEffect(() => {
     let close
@@ -448,6 +579,15 @@ export function GameView({
     const pending = requestAnimationFrame(() => { close = openMatch() })
     return () => { cancelAnimationFrame(pending); close?.() }
   }, [openMatch])
+
+  useEffect(() => {
+    const engine = engineRef.current
+    const target = practiceNest.current
+    if (!engine || !target || lessonStep !== 3) return
+    const ping = { x: target.x, y: target.y, color: '#4ade80', createdAt: engine.time, until: Infinity }
+    engine.minimapPings.push(ping)
+    return () => { ping.until = engine.time }
+  }, [lessonStep])
 
   const combatIds = useCallback(() => {
     const engine = engineRef.current
@@ -551,8 +691,17 @@ export function GameView({
     const buildByHotkey = new Map(BUILDING_LIST.map((b) => [b.hotkey.toLowerCase(), b.id]))
 
     const onKeyDown = (e) => {
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
+      if (stoppedRef.current || engineRef.current?.matchOver) return
       const key = e.key.toLowerCase()
+      if (key === 'escape') {
+        e.preventDefault()
+        if (e.repeat) return
+        if (menuRef.current) openMenu(null)
+        else if (modeRef.current) setModeBoth(null)
+        else openMenu('pause')
+        return
+      }
+      if (menuRef.current || !connectedRef.current || ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
 
       if (key.startsWith('arrow') || ['w', 'a', 's', 'd'].includes(key)) {
         if (key.startsWith('arrow')) e.preventDefault()
@@ -594,7 +743,6 @@ export function GameView({
         e.preventDefault()
         handleSelectAllArmy()
       } else if (key === 'm') handleToggleMute()
-      else if (key === 'escape') setModeBoth(null)
     }
     const onKeyUp = (e) => keysRef.current.delete(e.key.toLowerCase())
     const onBlur = () => keysRef.current.clear()
@@ -627,6 +775,7 @@ export function GameView({
     handleSelectIdleForager,
     handleSelectAllArmy,
     handleToggleMute,
+    openMenu,
     setModeBoth,
     setSelection,
     localId,
@@ -761,7 +910,7 @@ export function GameView({
 
   const handleMouseDown = (e) => {
     const engine = engineRef.current
-    if (!engine || engine.matchOver) return
+    if (!engine || engine.matchOver || !connectedRef.current || stoppedRef.current) return
     const pt = getPoint(e)
     const world = toWorld(pt)
     if (e.button === 1 || (e.button === 0 && e.altKey)) {
@@ -940,8 +1089,16 @@ export function GameView({
 
   const moveCameraFromMini = (e) => {
     const rect = miniRef.current.getBoundingClientRect()
-    cameraRef.current.x = ((e.clientX - rect.left) / rect.width) * WORLD_WIDTH
-    cameraRef.current.y = ((e.clientY - rect.top) / rect.height) * WORLD_HEIGHT
+    const x = ((e.clientX - rect.left) / rect.width) * WORLD_WIDTH
+    const y = ((e.clientY - rect.top) / rect.height) * WORLD_HEIGHT
+    if (e.button === 2) {
+      handleRightClick({ x, y })
+      return
+    }
+    if (e.type === 'mousedown' && e.button !== 0) return
+    camVelRef.current = { x: 0, y: 0 }
+    cameraRef.current.x = x
+    cameraRef.current.y = y
   }
 
   const engine = engineRef.current
@@ -1041,7 +1198,7 @@ export function GameView({
             <span className="match-timer">{formatTime(hud.time)}</span>
             <span className="dom-chip" title="Territory control"><span className="top-wide">Territory </span>{me.campPercent}%</span>
             <span className="room-chip">
-              {matchConfig.mode === 'multiplayer' ? (
+              {multiplayer ? (
                 <>
                   <span className={`status-dot ${netConnected ? 'online' : 'offline'}`} />
                   Room {matchConfig.roomCode}
@@ -1049,7 +1206,7 @@ export function GameView({
               ) : isCampaign ? (
                 `Stage ${matchConfig.scenario.stage} · ${matchConfig.difficulty === 'hard' ? 'Hard' : 'Standard'}`
               ) : (
-                guided ? 'Guided practice' : 'Solo vs 3 AI'
+                guided ? 'Guided practice' : `Solo · ${matchConfig.difficulty || 'standard'}`
               )}
             </span>
             <button type="button" className="wood-btn" onClick={handleCenterOnNest} title="Center on Great Nest [H]">
@@ -1058,7 +1215,10 @@ export function GameView({
             <button type="button" className="wood-btn" onClick={handleToggleMute} title="Toggle sound (M)" aria-pressed={!muted}>
               {muted ? 'Muted' : 'Sound on'}
             </button>
-            <button type="button" className="wood-btn danger" onClick={onExitToLobby}>
+            <button type="button" className="wood-btn" title="Menu [Esc]" onClick={() => openMenu('pause')}>
+              {multiplayer ? 'Menu' : 'Pause'}
+            </button>
+            <button type="button" className="wood-btn danger" onClick={() => openMenu('leave')}>
               Exit
             </button>
           </div>
@@ -1089,7 +1249,7 @@ export function GameView({
             <button type="button" className="primary-btn" onClick={lessonStep === LESSON.length ? onPlayAgain : practiceAction}>
               {LESSON[lessonStep]?.[2] || 'Start a solo match'}
             </button>
-            <button type="button" className="landing-back" onClick={onExitToLobby}>Leave tutorial</button>
+            <button type="button" className="landing-back" onClick={() => openMenu('leave')}>Leave tutorial</button>
           </aside>
         )}
         {hud && isCampaign && hud.scenario && (
@@ -1129,9 +1289,15 @@ export function GameView({
               </div>
             )}
             <div className="mission-par-row">
-              <span>★★★ Par Time {formatTime(hud.scenario.parTime)}</span>
+              <span>★ Par Time {formatTime(hud.scenario.parTime)}</span>
               <span>{hud.scenario.difficulty === 'hard' ? 'Hard AI' : 'Standard'}</span>
             </div>
+            {hud.scenario.canClaimVictory && !hud.matchOver && (
+              <div className="mission-claim">
+                <strong role="status">Objectives met. Keep playing for the bonus or finish now.</strong>
+                <button type="button" className="primary-btn" onClick={() => engine.claimVictory()}>Claim victory</button>
+              </div>
+            )}
           </aside>
         )}
         {hud && !guided && !isCampaign && (
@@ -1155,15 +1321,15 @@ export function GameView({
             {hud.factions.map((f) => (
               <div key={f.id} className={`vp-row ${f.id === localId ? 'is-me' : ''}`}>
                 <span className="vp-dot" style={{ backgroundColor: f.color }} />
-                <span className="vp-name">{f.name}</span>
-                <span className="vp-camps">{f.campsOwned} Nests</span>
+                <span className="vp-name">{f.name}{multiplayer && f.isBot ? ' (AI)' : ''}</span>
+                <span className="vp-camps">{f.campsOwned} {f.campsOwned === 1 ? 'Nest' : 'Nests'}</span>
                 <strong>{f.score}</strong>
               </div>
             ))}
           </aside>
         )}
 
-        {advisorToast && !hud?.matchOver && (
+        {advisorToast && !hud?.matchOver && !domFaction && !mode && (
           <div className="advisor-toast" role="status" aria-live="polite" onClick={() => setAdvisorToast(null)}>
             <span className="advisor-tag">ADVISOR</span>
             <span>{advisorToast}</span>
@@ -1206,7 +1372,8 @@ export function GameView({
                 width={MINI_W}
                 height={MINI_H}
                 className="minimap-canvas"
-                aria-label="Territory map. Click or drag to move the camera."
+                aria-label="Territory map. Click or drag to move the camera. Right-click to issue an order."
+                title="Left-click to look · Right-click to command"
                 onMouseDown={moveCameraFromMini}
                 onMouseMove={(e) => e.buttons & 1 && moveCameraFromMini(e)}
                 onContextMenu={(e) => e.preventDefault()}
@@ -1305,12 +1472,15 @@ export function GameView({
               <span className="queue-label" title={prodCamp?.name}>Hatchery</span>
               {prodCamp?.queue.length ? (
                 prodCamp.queue.map((q, i) => (
-                  <div key={`${q.type}-${i}`} className="queue-icon" title={`${UNIT_TYPES[q.type].name}: ${i ? 'Queued' : `${Math.ceil(q.remaining)}s remaining`}`} aria-label={UNIT_TYPES[q.type].name}>
+                  <button key={q.id} type="button" className="queue-icon"
+                    title={`${UNIT_TYPES[q.type].name}: ${i ? 'Queued' : `${Math.ceil(q.remaining)}s remaining`} · Click to cancel and refund`}
+                    aria-label={`Cancel ${UNIT_TYPES[q.type].name} and refund resources`}
+                    onClick={() => dispatch({ k: 'cancel', f: localId, camp: prodCamp.id, egg: q.id })}>
                     <DinoIcon type={q.type} color={me.color} size={26} />
                     {i === 0 && (
                       <div className="queue-progress" style={{ width: `${(1 - q.remaining / q.total) * 100}%` }} />
                     )}
-                  </div>
+                  </button>
                 ))
               ) : (
                 <span className="queue-empty">No eggs queued</span>
@@ -1336,13 +1506,58 @@ export function GameView({
         </footer>
       )}
 
+      {failure ? (
+        <MatchDialog title="Match interrupted">
+          <p role="alert">{failure}</p>
+          <button type="button" className="primary-btn" onClick={leaveMatch}>Leave match</button>
+        </MatchDialog>
+      ) : menu && !hud?.matchOver ? (
+        <MatchDialog title={menu === 'leave' ? 'Leave match?' : menu === 'restart' ? 'Restart match?' :
+          menu === 'save' ? 'Save match?' : multiplayer ? 'Match menu' : 'Game paused'}
+          onDismiss={() => openMenu(null)}>
+          {menu === 'pause' ? (
+            <>
+              <p>{multiplayer ? 'The match is still running.' : 'The valley is paused.'} {formatTime(hud?.time || 0)}</p>
+              <button type="button" className="primary-btn" onClick={() => openMenu(null)}>Resume</button>
+              {!multiplayer && !guided && (
+                <button type="button" className="secondary-btn" onClick={() => openMenu('save')}>Save game</button>
+              )}
+              {saveStatus && <p role="status">{saveStatus}</p>}
+              {!multiplayer && (
+                <button type="button" className="secondary-btn" onClick={() => openMenu('restart')}>
+                  {isCampaign ? 'Restart mission' : guided ? 'Restart tutorial' : 'Restart match'}
+                </button>
+              )}
+              <GraphicsSelect quality={quality} onChange={onQualityChange} />
+              <button type="button" className="secondary-btn" onClick={handleToggleMute}>{muted ? 'Enable sound' : 'Mute sound'}</button>
+              <button type="button" className="secondary-btn" onClick={() => openMenu('leave')}>Leave match</button>
+            </>
+          ) : (
+            <>
+              <p>{menu === 'save' ? 'This replaces the previous match saved on this device.' :
+                multiplayer ? (isAuthority ? 'Leaving ends this match for all players.' : 'An AI clan will take your place.') :
+                  'Unsaved progress in this match will be lost.'}</p>
+              <div className="summary-actions">
+                <button type="button" className="secondary-btn" onClick={() => openMenu(menu === 'leave' ? null : 'pause')}>Cancel</button>
+                <button type="button" className="primary-btn" onClick={menu === 'save' ? () => { openMenu('pause'); handleSave() } :
+                  menu === 'restart' ? onRestart : leaveMatch}>
+                  {menu === 'save' ? 'Save now' : menu === 'restart' ? 'Restart' : 'Leave match'}
+                </button>
+              </div>
+            </>
+          )}
+        </MatchDialog>
+      ) : !netConnected && !hud?.matchOver && (
+        <div className="network-wait" role="status">Waiting for the host and room connection…</div>
+      )}
+
       {hud?.matchOver && winner && (
         <div className="summary-backdrop">
           <div className="summary-modal" style={{ borderColor: winner.color }}>
             <div className="summary-kicker">
               {isCampaign
                 ? winner.id === localId
-                  ? `STAGE ${matchConfig.scenario.stage} CLEARED`
+                  ? !getNextMission(matchConfig.scenario.id) ? 'CAMPAIGN COMPLETE' : `STAGE ${matchConfig.scenario.stage} CLEARED`
                   : `STAGE ${matchConfig.scenario.stage} FAILED`
                 : winner.id === localId
                   ? 'APEX VICTORY'
@@ -1362,6 +1577,10 @@ export function GameView({
             </p>
             {isCampaign && winner.id === localId && campaignResult && (
               <div className="summary-stars">
+                {!campaignResult.saved && <p role="alert">Progress could not be saved. Check browser storage.</p>}
+                {!getNextMission(matchConfig.scenario.id) && (
+                  <p>All six regions are yours. Valley medals: {Object.values(campaignResult.progress).reduce((n, record) => n + record.stars, 0)}/18</p>
+                )}
                 <div className="summary-star-icons" aria-label={`${campaignResult.stars} of 3 stars earned`}>
                   {[1, 2, 3].map((i) => (
                     <span key={i} className={i <= campaignResult.stars ? 'star on' : 'star'}>★</span>
@@ -1378,6 +1597,7 @@ export function GameView({
                 </div>
               </div>
             )}
+            <div className="summary-scores">
             <table className="summary-table">
               <thead>
                 <tr>
@@ -1410,17 +1630,20 @@ export function GameView({
                   ))}
               </tbody>
             </table>
+            </div>
             <div className="summary-actions">
               {isCampaign && winner.id === localId && onNextMission && getNextMission(matchConfig.scenario.id) && (
                 <button type="button" className="primary-btn" onClick={onNextMission}>
                   Next Mission →
                 </button>
               )}
-              <button type="button" className={isCampaign && winner.id === localId ? 'secondary-btn' : 'primary-btn'} onClick={onPlayAgain}>
-                {isCampaign ? 'Replay Stage' : 'Play Again'}
-              </button>
+              {!multiplayer && (
+                <button type="button" className={isCampaign && winner.id === localId ? 'secondary-btn' : 'primary-btn'} onClick={onPlayAgain}>
+                  {isCampaign ? 'Replay Stage' : 'Play Again'}
+                </button>
+              )}
               <button type="button" className="secondary-btn" onClick={onExitToLobby}>
-                {isCampaign ? 'Campaign Map' : 'Back to Lobby'}
+                {isCampaign ? 'Campaign Map' : multiplayer ? 'Return to room' : 'Back to Lobby'}
               </button>
             </div>
           </div>

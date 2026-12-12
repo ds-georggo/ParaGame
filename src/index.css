@@ -149,6 +149,40 @@ input {
 .landing-play span { font-size: clamp(11px, calc(13 * var(--lu)), 16px); font-weight: 500; }
 .landing-play b { margin-left: auto; }
 .landing-play:hover { background-color: #ffce8f; }
+.continue-btn {
+  width: 100%;
+  padding: 9px 12px;
+  margin-bottom: 8px;
+  border: 1px solid #9cae7f;
+  border-radius: 5px 1px;
+  background: #2d4430;
+  color: #eff3d1;
+  font: 600 14px/1.35 "Segoe UI", system-ui, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.continue-btn:hover { background: #405b3a; }
+.solo-options, .solo-options label, .graphics-select {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.solo-options {
+  margin: 9px 0 12px;
+  font-size: clamp(12px, calc(13 * var(--lu)), 16px);
+  color: #ebddbd;
+}
+.solo-options select, .graphics-select select {
+  background: #292e26;
+  border: 1px solid #897a60;
+  border-radius: 4px;
+  padding: 5px;
+  color: #fff4db;
+  font: inherit;
+  cursor: pointer;
+}
 .landing-actions, .landing-details { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(7px, calc(9 * var(--lu)), 14px); }
 .landing-actions { margin-top: clamp(7px, calc(9 * var(--lu)), 14px); }
 .landing-actions button {
@@ -518,6 +552,7 @@ input {
   /* Unified viewport scale unit: 1px at 1600x900, locked to min(vw, dvh) so
      wide-but-short laptop screens (e.g. 1080p @ 150% DPI) never bloat the HUD */
   --u: clamp(0.62px, min(0.0625vw, 0.1111dvh), 1.32px);
+  --mission-width: clamp(240px, calc(322 * var(--u)), 368px);
   position: relative;
   width: 100vw;
   height: 100vh;
@@ -692,6 +727,9 @@ input {
   right: clamp(5px, calc(8 * var(--u)), 13px);
   width: clamp(172px, calc(224 * var(--u)), 280px);
   max-width: calc(100% - 14px);
+  max-height: calc(100% - 14px);
+  overflow: auto;
+  scrollbar-width: thin;
   padding: clamp(5px, calc(8 * var(--u)), 11px) clamp(6px, calc(10 * var(--u)), 13px);
   background: var(--parch);
   border: 2px solid var(--wood);
@@ -822,9 +860,11 @@ input {
 
 .mode-hint {
   position: absolute;
-  top: 10px;
+  bottom: 10px;
   left: 50%;
   transform: translateX(-50%);
+  width: max-content;
+  max-width: 95%;
   padding: 5px 14px;
   background: rgba(43, 31, 18, 0.9);
   border: 2px solid var(--gold);
@@ -848,7 +888,7 @@ input {
   height: clamp(134px, calc(168 * var(--u)), 214px);
   padding: clamp(4px, calc(6.5 * var(--u)), 9px) clamp(6px, calc(10 * var(--u)), 14px) clamp(5px, calc(7.5 * var(--u)), 10px);
   display: grid;
-  grid-template-columns: clamp(150px, calc(196 * var(--u)), 260px) minmax(0, 1fr) clamp(410px, calc(540 * var(--u)), 660px);
+  grid-template-columns: clamp(150px, calc(196 * var(--u)), 260px) minmax(0, 1fr) clamp(440px, calc(594 * var(--u)), 760px);
   grid-template-rows: minmax(0, 1fr);
   gap: clamp(5px, calc(8 * var(--u)), 12px);
   color: var(--bone);
@@ -1044,14 +1084,25 @@ input {
 }
 .queue-icon {
   position: relative;
-  flex: 0 0 clamp(17px, calc(21 * var(--u)), 26px);
-  height: clamp(15px, calc(19 * var(--u)), 24px);
+  flex: 0 0 clamp(22px, calc(24 * var(--u)), 30px);
+  height: clamp(20px, calc(22 * var(--u)), 28px);
+  padding: 0;
+  cursor: pointer;
   display: grid;
   place-items: center;
   background: #faf0dc;
   border: 1px solid #ac9776;
 }
 .queue-icon svg { width: 85%; height: 85%; }
+.queue-icon:hover, .queue-icon:focus-visible { background: #f4b6a5; border-color: #9f3b20; }
+.queue-icon:hover::after, .queue-icon:focus-visible::after {
+  content: '×';
+  position: absolute;
+  top: 0;
+  right: 0;
+  color: #811d13;
+  font: bold 14px/1 sans-serif;
+}
 .queue-progress {
   position: absolute;
   left: 0;
@@ -1224,9 +1275,7 @@ input {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@media (min-width: 681px) {
-  .cmd-label { white-space: nowrap; }
-}
+.cmd-label { white-space: normal; }
 .bottom-hud .hotkey-badge {
   position: static;
   flex: 0 0 auto;
@@ -1262,15 +1311,29 @@ input {
   .minimap-frame .hud-heading h2::before { display: none; }
   .group-hint { display: none; }
 }
-@media (max-width: 760px) {
-  .top-bar { display: grid; grid-template-rows: 1fr 1fr; gap: 0; align-content: center; justify-content: center; }
-  .res-group, .top-right-info { justify-content: center; }
-  .res-chip, .dom-chip, .room-chip, .wood-btn, .idle-worker-btn { padding-block: 0; }
+@media (max-width: 970px) {
+  .top-bar { height: auto; flex-direction: column; gap: 4px; padding: 4px; }
+  .res-group, .top-right-info { flex-wrap: wrap; justify-content: center; max-width: 100%; }
+  .res-chip, .dom-chip, .room-chip, .wood-btn, .idle-worker-btn { padding-block: 2px; }
   .top-right-info { font-size: 11px; }
   .top-bar .match-timer { font-size: 12px; }
+  .insp-portrait { display: none; }
+  .bottom-hud { grid-template-columns: 150px minmax(0, 1fr) minmax(375px, 48%); }
+  .cmd-btn { padding-inline: 3px; gap: 3px; }
+  .bottom-hud .hotkey-badge { padding-inline: 2px; }
+  .game-viewport .domination-banner {
+    top: auto;
+    bottom: 8px;
+    width: max-content;
+    max-width: 94%;
+    padding: 5px 10px;
+  }
+  .dom-label, .dom-sub { display: none; }
+  .dom-main, .dom-timer { font-size: 15px; }
 }
-@media (max-width: 680px) {
+@media (max-width: 775px) {
   .bottom-hud {
+    height: clamp(152px, 28dvh, 220px);
     grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     grid-template-rows: repeat(2, minmax(0, 1fr));
     gap: 4px;
@@ -1278,7 +1341,7 @@ input {
   }
   .cmd-panel { grid-area: 1 / 2 / span 2; padding-inline: 4px; }
   .minimap-frame { display: flex; justify-content: space-around; align-items: center; padding: 4px; }
-  .minimap-well { width: min(95px, 60%); }
+  .minimap-well { width: auto; max-width: 65%; }
   .minimap-frame .hud-heading { flex-direction: column-reverse; gap: 2px; text-align: center; }
   .hud-heading h2 { font-size: 10px; letter-spacing: .05em; }
   .hud-heading h2::before { display: none; }
@@ -1287,13 +1350,33 @@ input {
   .inspector .hud-heading.has-model { display: flex; }
   .inspector .has-model h2 { display: none; }
   .insp-main { flex: 1; }
-  .insp-name { font-size: 14px; }
+  .insp-name { font-size: 12px; }
   .queue-strip { min-height: 20px; padding: 0; }
   .cmd-label, .select-all-btn { font-size: 10.5px; }
   .select-all-btn { padding-inline: 3px; }
   .cmd-grid { gap: 3px; }
   .cmd-panel .hud-heading { flex-wrap: wrap; gap: 2px; }
-  .top-bar .res-chip em { display: none; }
+  .top-bar .res-chip em, .bottom-hud .hotkey-badge, .epoch-name { display: none; }
+}
+@media (max-width: 600px) {
+  .top-bar .wood-btn { min-height: 26px; }
+  .bottom-hud { height: clamp(174px, 29dvh, 236px); }
+  .cmd-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 1fr)); }
+  .cmd-panel .hud-heading h2, .minimap-frame .hud-heading, .queue-label, .insp-role, .insp-name .role-pill { display: none; }
+  .select-all-btn { width: 100%; min-height: 22px; justify-content: center; }
+  .cmd-btn { justify-content: center; flex-direction: column; padding: 0 1px; gap: 0; }
+  .cmd-btn > svg, .cmd-btn.order > svg { height: 13px; }
+  .cmd-label { flex: 0 0 auto; text-align: center; font-size: 10px; line-height: 1.05; }
+  .minimap-well { max-width: 100%; }
+  .game-viewport .mission-panel { max-height: min(38%, calc(100% - 94px)); }
+  .game-viewport .advisor-toast { top: auto; bottom: 8px; left: 8px; max-width: calc(100% - 16px); transform: none; }
+  .advisor-tag { display: none; }
+}
+@media (max-width: 600px) and (max-height: 620px) {
+  .cmd-btn > svg { display: none; }
+}
+@media (min-width: 601px) and (max-width: 1040px) {
+  .game-viewport .advisor-toast { left: 8px; transform: none; max-width: calc(100% - var(--mission-width) - 30px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .cmd-btn { transition: none; }
@@ -1309,16 +1392,18 @@ input {
 .summary-backdrop {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 20px;
+  display: flex;
+  overflow: auto;
+  padding: clamp(6px, 2vw, 20px);
   background: rgba(20, 14, 6, 0.6);
   z-index: 30;
 }
 .summary-modal {
+  margin: auto;
+  min-width: 0;
   width: 100%;
   max-width: 700px;
-  padding: 24px;
+  padding: clamp(10px, 3vw, 24px);
   text-align: center;
   background: var(--parch);
   border: 6px solid var(--wood);
@@ -1333,8 +1418,9 @@ input {
 }
 .summary-modal h2 {
   margin: 6px 0 8px;
-  font-size: 30px;
+  font-size: clamp(20px, 4vw, 30px);
 }
+.summary-scores { overflow-x: auto; max-width: 100%; margin-bottom: 14px; }
 .summary-reason {
   margin: 0 0 16px;
   font-size: 13px;
@@ -1343,7 +1429,6 @@ input {
 .summary-table {
   width: 100%;
   border-collapse: collapse;
-  margin-bottom: 18px;
   font-size: 13px;
 }
 .summary-table th,
@@ -1371,8 +1456,45 @@ input {
 }
 .summary-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
+}
+.match-dialog {
+  padding: 22px;
+  width: min(350px, 94vw);
+  max-height: 94dvh;
+  overflow: auto;
+  border: 2px solid #937d50;
+  border-radius: 10px 3px;
+  background: linear-gradient(150deg, #394030, #20231d);
+  color: #f5e9cf;
+  text-align: center;
+  font: 14px/1.4 "Segoe UI", system-ui, sans-serif;
+  box-shadow: 0 10px 40px #120e07ab;
+}
+.match-dialog[open] { display: grid; gap: 12px; }
+.match-dialog::backdrop { background: #100e0bbd; }
+.match-dialog h2 { font: bold 26px Georgia, serif; margin: 0; color: #f6cf91; }
+.match-dialog p, .summary-stars p { margin: 0 0 6px; }
+.match-dialog .secondary-btn { font-size: 14px; }
+.network-wait {
+  position: absolute;
+  inset: 45% auto auto 50%;
+  transform: translateX(-50%);
+  z-index: 21;
+  padding: 12px;
+  background: var(--parch);
+  border: 2px solid var(--wood);
+  border-radius: 5px;
+}
+@media (max-height: 550px) {
+  .summary-modal { padding: 10px; }
+  .summary-modal h2 { font-size: 21px; }
+  .summary-table th, .summary-table td { padding: 4px 6px; }
+  .summary-modal .summary-stars { margin-bottom: 8px; padding: 5px; }
+  .summary-modal .summary-star-icons { font-size: 19px; }
+  .summary-reason, .summary-scores { margin-bottom: 8px; }
 }
 
 /* ==================== CAMPAIGN MAP, BRIEFING & MISSION HUD ==================== */
@@ -1772,7 +1894,7 @@ input {
 
 /* In-game Campaign Mission Panel (sleek dark-basalt tactical tracker matching bottom HUD) */
 .mission-panel {
-  width: clamp(228px, calc(292 * var(--u)), 356px);
+  width: var(--mission-width);
   padding: clamp(7px, calc(9 * var(--u)), 12px) clamp(9px, calc(12 * var(--u)), 15px);
   background:
     repeating-linear-gradient(117deg, transparent 0 13px, rgba(255, 255, 255, 0.025) 14px, transparent 15px 26px),
@@ -1813,7 +1935,7 @@ input {
   color: #fff3d8;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .mission-nests-pill {
   flex-shrink: 0;
@@ -1911,6 +2033,14 @@ input {
   border-color: rgba(124, 212, 128, 0.45);
   color: #ccf7c2;
 }
+.mission-claim {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  color: #c9f7be;
+  font: 12px/1.3 "Segoe UI", system-ui, sans-serif;
+}
+.mission-claim .primary-btn { font-size: 13px; padding: 6px; }
 .bonus-star {
   color: #f7c754;
   flex-shrink: 0;

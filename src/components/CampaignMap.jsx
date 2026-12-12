@@ -23,7 +23,7 @@ function StarRow({ count = 0 }) {
   )
 }
 
-export function CampaignMap({ playerName, playerColor, initialMissionId, onLaunchMission, onBack }) {
+export function CampaignMap({ playerName, playerColor, initialMissionId, initialDifficulty, onLaunchMission, onBack }) {
   const progress = useMemo(() => loadCampaignProgress(), [])
   const defaultId = useMemo(() => {
     if (initialMissionId && CAMPAIGN_MISSIONS.some((m) => m.id === initialMissionId)) return initialMissionId
@@ -34,7 +34,7 @@ export function CampaignMap({ playerName, playerColor, initialMissionId, onLaunc
   }, [initialMissionId, progress])
 
   const [selectedId, setSelectedId] = useState(defaultId)
-  const [difficulty, setDifficulty] = useState('standard')
+  const [difficulty, setDifficulty] = useState(initialDifficulty || 'standard')
 
   const mission = CAMPAIGN_MISSIONS.find((m) => m.id === selectedId) || CAMPAIGN_MISSIONS[0]
   const biome = BIOMES[mission.biomeId] || BIOMES.meadow
@@ -280,7 +280,7 @@ export function CampaignMap({ playerName, playerColor, initialMissionId, onLaunc
             </div>
             <div className="camp-legend">
               <span><strong>Expedition:</strong> Meadow → Canyon → Lagoon → Highlands → Caldera → Grand Pangea</span>
-              <span><strong>Medals:</strong> ★ Clear · ★★ Bonus · ★★★ Par Time</span>
+              <span><strong>Medals:</strong> ★ Clear · ★ Bonus · ★ Par time</span>
             </div>
           </section>
 
@@ -358,12 +358,13 @@ export function CampaignMap({ playerName, playerColor, initialMissionId, onLaunc
                 <div className={`medal-slot ${(record?.stars || 0) >= 1 ? 'earned' : ''}`}>
                   <span>★</span> Clear
                 </div>
-                <div className={`medal-slot ${(record?.stars || 0) >= 2 ? 'earned' : ''}`}>
-                  <span>★★</span> Bonus
+                <div className={`medal-slot ${record?.bonusMet ? 'earned' : ''}`}>
+                  <span>★</span> Bonus
                 </div>
-                <div className={`medal-slot ${(record?.stars || 0) >= 3 ? 'earned' : ''}`}>
-                  <span>★★★</span> ≤ {formatTime(mission.parTime)}
+                <div className={`medal-slot ${record?.parMet ? 'earned' : ''}`}>
+                  <span>★</span> ≤ {formatTime(mission.parTime)}
                 </div>
+                {record?.hardCleared && <div className="medal-slot earned">Hard cleared</div>}
                 {record?.completed && (
                   <div className="medal-best">Best {formatTime(record.bestTime)}</div>
                 )}

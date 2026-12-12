@@ -28,13 +28,13 @@ export function createLobbyChannel(roomCode, clientId) {
   })
 }
 
-export function createRoomChannel(roomCode, clientId) {
+export function createRoomChannel(roomCode, clientId, matchId) {
   if (!supabase) return null
   const safeCode = String(roomCode || 'DEFAULT')
     .trim()
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '')
-  return supabase.channel(`paragame-${safeCode}`, {
+  return supabase.channel(`paragame-${safeCode}-${matchId}`, {
     config: {
       broadcast: { self: false, ack: false },
       presence: { key: clientId },

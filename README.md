@@ -12,6 +12,15 @@ Prehistoric real-time strategy browser game inspired by Age of Empires II — co
 - **Controls**: left-drag to select, right-click to move/attack/gather/capture. `V` attack-move, `B` stop, `N` hold, `G` rally, `Space` select army. `Ctrl+1/2/3` assigns groups; `1/2/3` recalls them. Pan with WASD, arrows, screen edges or middle-drag; zoom with the wheel.
 - **Procedural 3D graphics & Web Audio**: The match renders woven reed nests, speckled eggs, cycad fronds and trackways. Sound can be toggled with `M`.
 
+### Match options
+
+- Choose Easy, Standard or Hard for solo play. Graphics quality can be changed in the lobby or match menu.
+- `Esc` cancels placement or toggles the menu. Solo and campaign games pause; multiplayer stays live. **Save game** replaces one local save. Use **Continue** in the lobby to resume it.
+- Right-click the Valley Map to issue orders. Click a queued egg to cancel it and recover the resources.
+- In the six-stage campaign, medals persist independently across replays. In the lagoon, finish the flight objectives and claim victory at five nests or keep playing for all seven.
+- Guests must ready up before the host launches. Leaving as host ends the match; guests who explicitly leave are replaced by AI.
+- Run `npm test` for simulation and campaign regression tests.
+
 ### First expedition
 
 Choose **Play solo** for a skirmish, **Multiplayer** to join friends, or **Learn to play** for guided practice. The lesson advances when you select a Forager, deliver wood, hatch a Raptor and capture a nest. Rival clans wait during practice; the practice nest has no feral guards. Leave at any time or start a fresh solo match after the lesson.

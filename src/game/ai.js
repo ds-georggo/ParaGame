@@ -21,7 +21,7 @@ export class BotController {
     const profile = engine.scenario?.aiProfile
     const isHard = engine.difficulty === 'hard'
     const baseInterval = profile?.thinkInterval ?? 0.95
-    const interval = isHard ? Math.max(0.6, baseInterval * 0.78) : baseInterval
+    const interval = isHard ? Math.max(0.6, baseInterval * 0.78) : engine.difficulty === 'easy' ? 1.8 : baseInterval
 
     // Apply subtle economy boost on Hard or tuned pace for early campaign missions
     if (profile) {
@@ -53,9 +53,10 @@ export class BotController {
   thinkForFaction(engine, faction) {
     const profile = engine.scenario?.aiProfile
     const isHard = engine.difficulty === 'hard'
-    const maxArmyCap = profile?.maxArmy ? Math.round(profile.maxArmy * (isHard ? 1.45 : 1)) : 30
-    const attackDelay = profile?.attackDelay ? profile.attackDelay * (isHard ? 0.65 : 1) : 0
-    const canAttackPlayer = !profile || engine.time >= attackDelay
+    const isEasy = engine.difficulty === 'easy'
+    const maxArmyCap = profile?.maxArmy ? Math.round(profile.maxArmy * (isHard ? 1.45 : 1)) : isEasy ? 12 : 30
+    const attackDelay = isEasy ? 90 : (profile?.attackDelay ?? 0) * (isHard ? 0.65 : 1)
+    const canAttackPlayer = engine.time >= attackDelay
     const maxBotCamps = profile?.maxBotCamps ? (isHard ? profile.maxBotCamps + 1 : profile.maxBotCamps) : 99
     const guardHomeTypes = profile?.guardHomeTypes || []
 
@@ -95,11 +96,10 @@ export class BotController {
     if (myArmy.length === 0) return
 
     // 3. Defend threatened owned camps (includes guardHomeTypes like Stage 5's Boss T-Rex!)
-    const threatenedCamp = ownedCamps.find((camp) =>
-      enemyUnits.some(
+    const threatenedCamp = ownedCamps.find((camp) => camp.captureProgress > 0 && camp.capturingFactionId) ||
+      ownedCamps.find((camp) => enemyUnits.some(
         (eu) => Math.hypot(eu.x - camp.x, eu.y - camp.y) < CAMP_CAPTURE_RADIUS + 180,
-      ),
-    )
+      ))
 
     const availableArmy = fieldArmy.filter(
       (u) =>
@@ -107,9 +107,11 @@ export class BotController {
         (u.orderType === 'camp' && this.isCampAlreadyOwned(engine, u.targetCampId, faction.id)),
     )
 
-    if (threatenedCamp && !urgentDominationThreat) {
+    if (threatenedCamp && (!urgentDominationThreat || ownedCamps.length === 1)) {
+      const distance = (u) => Math.hypot(u.x - threatenedCamp.x, u.y - threatenedCamp.y)
       const defenders = myArmy
-        .filter((u) => Math.hypot(u.x - threatenedCamp.x, u.y - threatenedCamp.y) < 960)
+        .filter((u) => distance(u) < 960 || ownedCamps.length === 1)
+        .sort((a, b) => distance(a) - distance(b))
         .slice(0, Math.max(4, Math.ceil(myArmy.length * 0.6)))
       if (defenders.length > 0) {
         engine.commandMoveOrAttack(
@@ -121,6 +123,8 @@ export class BotController {
           threatenedCamp.id,
           'attack_move',
         )
+        // Don't immediately overwrite the defence order with an expansion order.
+        return
       }
     }
 

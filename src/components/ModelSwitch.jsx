@@ -1,5 +1,18 @@
 import { UNIT_TYPES } from '../game/constants'
 
+export function GraphicsSelect({ quality, onChange }) {
+  return (
+    <label className="graphics-select">
+      Graphics
+      <select value={quality} onChange={(event) => onChange(event.target.value)}>
+        <option value="low">Low · no shadows</option>
+        <option value="medium">Medium · balanced</option>
+        <option value="high">High · full detail</option>
+      </select>
+    </label>
+  )
+}
+
 export function ModelSwitch({ species, looks, onChange, status }) {
   const look = looks[species] ?? 'sculpted'
   return (

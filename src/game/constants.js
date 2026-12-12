@@ -37,6 +37,16 @@ export const NEON_COLORS = [
 
 export const BOT_NAMES = ['Rex-Chief', 'Talon Clan', 'Ironhorn AI', 'Apex Brood']
 
+export function assignBannerColors(factions) {
+  const used = new Set()
+  return factions.map((faction) => {
+    const color = faction.color && !used.has(faction.color)
+      ? faction.color : NEON_COLORS.find(({ hex }) => !used.has(hex)).hex
+    used.add(color)
+    return { ...faction, color }
+  })
+}
+
 export const EPOCHS = [
   { minCamps: 0, name: 'Triassic Dawn' },
   { minCamps: 3, name: 'Jurassic Age' },

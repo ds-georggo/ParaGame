@@ -3,12 +3,13 @@ import { ModelSwitch } from './ModelSwitch'
 import { UNIT_LIST } from '../game/constants'
 import { getCampaignUnlockedUnits } from '../game/campaign'
 import { SPECIMENS } from '../game/specimens'
+import { readSetting, writeSetting } from '../lib/storage'
 
 export function ValleyExhibit({ modelLooks, onModelLook }) {
   const exhibitId = useId()
   const canvas = useRef(null)
   const scene = useRef(null)
-  const [live, setLive] = useState(() => sessionStorage.getItem('paragame_scenery') !== 'paused' &&
+  const [live, setLive] = useState(() => readSetting('paragame_scenery', 'sessionStorage') !== 'paused' &&
     !window.matchMedia('(prefers-reduced-motion: reduce)').matches && !navigator.connection?.saveData)
   const [visible, setVisible] = useState(() => !document.hidden)
   const [ready, setReady] = useState(false)
@@ -89,7 +90,7 @@ export function ValleyExhibit({ modelLooks, onModelLook }) {
         </button>
         <button type="button" onClick={() => {
           setError('')
-          sessionStorage.setItem('paragame_scenery', live ? 'paused' : 'live')
+          writeSetting('paragame_scenery', live ? 'paused' : 'live', 'sessionStorage')
           setLive(!live)
         }}>
           <svg viewBox="0 0 20 20" aria-hidden="true">
